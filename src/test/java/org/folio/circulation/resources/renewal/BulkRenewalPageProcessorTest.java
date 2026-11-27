@@ -692,6 +692,40 @@ class BulkRenewalPageProcessorTest {
   }
 
   @Test
+  void shouldSkipLoanWithNullItemIdAndContinueProcessing() {
+    var validLoanId = randomUUID();
+    var invalidLoanId = randomUUID();
+    var validItemId = randomUUID();
+    var instanceId = randomUUID();
+    var userId = randomUUID();
+    var policyId = randomUUID();
+    var conditions = new AppliedRuleConditions(false, false, false);
+    var user = user(userId);
+
+    // One loan without item (null itemId scenario), one valid loan
+    var invalidLoan = loanWithoutItem(invalidLoanId, null, userId);
+    var validLoan = loan(validLoanId, validItemId, instanceId, userId);
+
+    var processor = pageProcessor(
+      defaultDependencies(),
+      itemIds -> completedFuture(succeeded(new MultipleRecords<>(
+        List.of(item(validItemId, instanceId)), 1))),
+      userIds -> completedFuture(succeeded(Map.of(user.getId(), user))),
+      emptyRequestQueueLookup(),
+      loan -> completedFuture(succeeded(renewableLoanPolicy(policyId, conditions))),
+      noOpRenewalCoordinator());
+
+    var result = processor.processPage(
+      page(invalidLoan, validLoan), "trigger-user", "job-nullitem", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(1, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+    assertEquals(validLoanId.toString(), 
+      result.value().successfulRenewalContexts().get(0).getLoan().getId());
+  }
+
+  @Test
   void shouldDeferPreparedPatronBlockValidationErrors() {
     var loanId = randomUUID();
     var itemId = randomUUID();
