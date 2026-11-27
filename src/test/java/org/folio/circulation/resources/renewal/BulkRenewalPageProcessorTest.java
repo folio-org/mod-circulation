@@ -766,6 +766,39 @@ class BulkRenewalPageProcessorTest {
   }
 
   @Test
+  void shouldReturnEmptySuccessWhenAllLoansHaveInvalidItems() {
+    var loanIdOne = randomUUID();
+    var loanIdTwo = randomUUID();
+    var userId = randomUUID();
+    var user = user(userId);
+
+    // Both loans have no item data
+    var loanOne = loanWithoutItem(loanIdOne, null, userId);
+    var loanTwo = loanWithoutItem(loanIdTwo, null, userId);
+
+    var processor = pageProcessor(
+      defaultDependencies(),
+      itemIds -> completedFuture(succeeded(MultipleRecords.empty())),
+      userIds -> completedFuture(succeeded(Map.of(user.getId(), user))),
+      emptyRequestQueueLookup(),
+      loan -> {
+        // Should never be called
+        throw new AssertionError("Policy resolver should not be called for invalid loans");
+      },
+      (context, errorHandler) -> {
+        // Should never be called
+        throw new AssertionError("Renewal coordinator should not be called for invalid loans");
+      });
+
+    var result = processor.processPage(
+      page(loanOne, loanTwo), "trigger-user", "job-allinvalid", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(0, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+  }
+
+  @Test
   void shouldDeferPreparedPatronBlockValidationErrors() {
     var loanId = randomUUID();
     var itemId = randomUUID();
