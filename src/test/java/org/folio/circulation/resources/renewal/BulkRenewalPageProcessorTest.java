@@ -799,6 +799,46 @@ class BulkRenewalPageProcessorTest {
   }
 
   @Test
+  void shouldNotCallPolicyResolverForInvalidLoans() {
+    var validLoanId = randomUUID();
+    var invalidLoanIdOne = randomUUID();
+    var invalidLoanIdTwo = randomUUID();
+    var validItemId = randomUUID();
+    var instanceId = randomUUID();
+    var userId = randomUUID();
+    var policyId = randomUUID();
+    var conditions = new AppliedRuleConditions(false, false, false);
+    var user = user(userId);
+
+    var validLoan = loan(validLoanId, validItemId, instanceId, userId);
+    var invalidLoanOne = loanWithoutItem(invalidLoanIdOne, null, userId);
+    var invalidLoanTwo = loanWithoutItem(invalidLoanIdTwo, randomUUID(), userId);
+
+    var policyResolverCalls = new AtomicInteger();
+
+    var processor = pageProcessor(
+      defaultDependencies(),
+      itemIds -> completedFuture(succeeded(new MultipleRecords<>(
+        List.of(item(validItemId, instanceId)), 1))),
+      userIds -> completedFuture(succeeded(Map.of(user.getId(), user))),
+      emptyRequestQueueLookup(),
+      loan -> {
+        policyResolverCalls.incrementAndGet();
+        assertEquals(validLoanId.toString(), loan.getId());
+        return completedFuture(succeeded(renewableLoanPolicy(policyId, conditions)));
+      },
+      noOpRenewalCoordinator());
+
+    var result = processor.processPage(
+      page(invalidLoanOne, validLoan, invalidLoanTwo), "trigger-user", "job-mixed", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(1, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+    assertEquals(1, policyResolverCalls.get());
+  }
+
+  @Test
   void shouldDeferPreparedPatronBlockValidationErrors() {
     var loanId = randomUUID();
     var itemId = randomUUID();
