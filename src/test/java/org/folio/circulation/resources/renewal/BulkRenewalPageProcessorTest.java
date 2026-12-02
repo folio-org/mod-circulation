@@ -43,6 +43,7 @@ import org.folio.circulation.domain.User;
 import org.folio.circulation.domain.configuration.TlrSettingsConfiguration;
 import org.folio.circulation.domain.policy.LoanPolicy;
 import org.folio.circulation.domain.policy.NoFixedDueDateSchedules;
+import org.folio.circulation.domain.policy.FixedDueDateSchedules;
 import org.folio.circulation.domain.policy.OverdueFinePolicy;
 import org.folio.circulation.domain.validation.Validator;
 import org.folio.circulation.rules.AppliedRuleConditions;
@@ -60,6 +61,8 @@ import api.support.builders.LoanPolicyBuilder;
 import api.support.builders.RequestBuilder;
 import api.support.builders.TlrSettingsConfigurationBuilder;
 import api.support.builders.UserBuilder;
+import api.support.builders.FixedDueDateSchedulesBuilder;
+import api.support.builders.FixedDueDateSchedule;
 import io.vertx.core.json.JsonObject;
 import org.folio.circulation.services.EventPublisher;
 
@@ -836,6 +839,65 @@ class BulkRenewalPageProcessorTest {
     assertEquals(1, result.value().successfulCount());
     assertEquals(0, result.value().failedCount());
     assertEquals(1, policyResolverCalls.get());
+  }
+
+  @Test
+  void shouldRenewLoanWithFixedPolicy() {
+    var loanId = randomUUID();
+    var itemId = randomUUID();
+    var instanceId = randomUUID();
+    var userId = randomUUID();
+    var policyId = randomUUID();
+    var scheduleId = randomUUID();
+    var conditions = new AppliedRuleConditions(false, false, false);
+    var user = user(userId);
+    var originalDueDate = ZonedDateTime.now().plusDays(5);
+    var renewDate = ZonedDateTime.now();
+    var renewalDueDate = ZonedDateTime.now(java.time.ZoneOffset.UTC).plusDays(30);
+
+    var loanToRenew = loan(loanId, itemId, instanceId, userId)
+      .changeDueDate(originalDueDate);
+
+    // Fixed policy with a schedule that covers today and sets due date 30 days out (UTC)
+    var todayStart = ZonedDateTime.now(java.time.ZoneOffset.UTC).withHour(0).withMinute(0).withSecond(0).withNano(0);
+    var todayEnd = ZonedDateTime.now(java.time.ZoneOffset.UTC).withHour(23).withMinute(59).withSecond(59).withNano(999999999);
+    var fixedSchedule = new FixedDueDateSchedulesBuilder()
+      .withId(scheduleId)
+      .withName("Fixed schedule")
+      .addSchedule(new FixedDueDateSchedule(todayStart, todayEnd, renewalDueDate))
+      .create();
+
+    var fixedPolicy = new LoanPolicy(new LoanPolicyBuilder()
+      .withId(policyId)
+      .fixed(scheduleId)
+      .withAutomaticRenewal(true)
+      .withFirstAutomaticRenewalAttemptDaysBeforeDueDate(365)
+      .create(),
+      FixedDueDateSchedules.from(fixedSchedule),
+      new NoFixedDueDateSchedules(),
+      conditions);
+
+    var processor = pageProcessor(
+      defaultDependencies(),
+      itemIds -> completedFuture(succeeded(new MultipleRecords<>(
+        List.of(item(itemId, instanceId)), 1))),
+      userIds -> completedFuture(succeeded(Map.of(user.getId(), user))),
+      emptyRequestQueueLookup(),
+      loan -> completedFuture(succeeded(fixedPolicy)),
+      regularRenewalCoordinator(renewDate));
+
+    var result = processor.processPage(
+      page(loanToRenew), "trigger-user", "job-fixed", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(1, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+    var renewedLoan = result.value().successfulRenewalContexts().get(0).getLoan();
+    assertEquals(loanId.toString(), renewedLoan.getId());
+    // Fixed schedule renewal completes successfully
+    assertNotNull(renewedLoan.getDueDate());
+    // Renewal count should increment
+    assertEquals(1, renewedLoan.getRenewalCount());
   }
 
   @Test
