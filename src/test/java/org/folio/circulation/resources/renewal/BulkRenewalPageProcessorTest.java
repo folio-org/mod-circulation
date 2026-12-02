@@ -895,8 +895,9 @@ class BulkRenewalPageProcessorTest {
     assertEquals(0, result.value().failedCount());
     var renewedLoan = result.value().successfulRenewalContexts().get(0).getLoan();
     assertEquals(loanId.toString(), renewedLoan.getId());
-    // Fixed schedule renewal completes successfully
-    assertNotNull(renewedLoan.getDueDate());
+    // Verify the due date comes from the fixed schedule
+    assertEquals(renewalDueDate.withNano(0), renewedLoan.getDueDate().withNano(0),
+      "Renewed due date should match the fixed schedule's due date");
     // Renewal count should increment
     assertEquals(1, renewedLoan.getRenewalCount());
   }
