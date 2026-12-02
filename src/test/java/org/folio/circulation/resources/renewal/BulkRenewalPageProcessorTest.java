@@ -18,6 +18,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -853,14 +854,14 @@ class BulkRenewalPageProcessorTest {
     var user = user(userId);
     var originalDueDate = ZonedDateTime.now().plusDays(5);
     var renewDate = ZonedDateTime.now();
-    var renewalDueDate = ZonedDateTime.now(java.time.ZoneOffset.UTC).plusDays(30);
+    var renewalDueDate = ZonedDateTime.now(ZoneOffset.UTC).plusDays(30);
 
     var loanToRenew = loan(loanId, itemId, instanceId, userId)
       .changeDueDate(originalDueDate);
 
     // Fixed policy with a schedule that covers today and sets due date 30 days out (UTC)
-    var todayStart = ZonedDateTime.now(java.time.ZoneOffset.UTC).withHour(0).withMinute(0).withSecond(0).withNano(0);
-    var todayEnd = ZonedDateTime.now(java.time.ZoneOffset.UTC).withHour(23).withMinute(59).withSecond(59).withNano(999999999);
+    var todayStart = ZonedDateTime.now(ZoneOffset.UTC).withHour(0).withMinute(0).withSecond(0).withNano(0);
+    var todayEnd = ZonedDateTime.now(ZoneOffset.UTC).withHour(23).withMinute(59).withSecond(59).withNano(999999999);
     var fixedSchedule = new FixedDueDateSchedulesBuilder()
       .withId(scheduleId)
       .withName("Fixed schedule")
