@@ -848,6 +848,68 @@ class BulkRenewalPageProcessorTest {
     return new MultipleRecords<>(List.of(loans), loans.length);
   }
 
+  @Test
+  void stopsBeforeNextLoanButCompletesTheDispatchedRenewal() {
+    var control = mock(BulkRenewalJobControl.class);
+    when(control.addEligible(2)).thenReturn(Result.emptyAsync());
+    when(control.canDispatch()).thenReturn(Result.ofAsync(true), Result.ofAsync(false));
+    when(control.recordRenewal(true)).thenReturn(Result.emptyAsync());
+    var inFlight = new CompletableFuture<Result<RenewalContext>>();
+    var stored = new AtomicInteger();
+    var dispatched = new AtomicInteger();
+    var processor = controlledProcessor(control, (context, errorHandler) -> {
+      dispatched.incrementAndGet();
+      return inFlight.thenApply(ignored -> succeeded(context));
+    }, page -> {
+      stored.incrementAndGet();
+      return Result.emptyAsync();
+    });
+    var result = processor.processPage(controlledLoans(), "user", "job", 1);
+    assertEquals(1, dispatched.get());
+    assertTrue(!result.isDone());
+    inFlight.complete(succeeded(null));
+    assertTrue(result.join().succeeded());
+    assertEquals(1, dispatched.get());
+    assertEquals(1, stored.get());
+    org.mockito.Mockito.verify(control).recordRenewal(true);
+  }
+
+  @Test
+  void failedProgressWritePreventsNextLoanDispatch() {
+    var control = mock(BulkRenewalJobControl.class);
+    when(control.addEligible(2)).thenReturn(Result.emptyAsync());
+    when(control.canDispatch()).thenReturn(Result.ofAsync(true));
+    when(control.recordRenewal(true)).thenReturn(completedFuture(
+      org.folio.circulation.support.results.CommonFailures.failedDueToServerError("job write failed")));
+    var dispatched = new AtomicInteger();
+    var processor = controlledProcessor(control, (context, errorHandler) -> {
+      dispatched.incrementAndGet();
+      return Result.ofAsync(context);
+    }, page -> Result.emptyAsync());
+    assertTrue(processor.processPage(controlledLoans(), "user", "job", 1).join().failed());
+    assertEquals(1, dispatched.get());
+  }
+
+  private MultipleRecords<Loan> controlledLoans() {
+    return page(loan(randomUUID(), randomUUID(), randomUUID(), randomUUID()),
+      loan(randomUUID(), randomUUID(), randomUUID(), randomUUID()));
+  }
+
+  private BulkRenewalPageProcessor controlledProcessor(BulkRenewalJobControl control,
+    BiFunction<RenewalContext, CirculationErrorHandler,
+      CompletableFuture<Result<RenewalContext>>> renewal,
+    BulkRenewOpenLoansService.PageCompletionHandler completion) {
+
+    return new BulkRenewalPageProcessor(defaultDependencies(),
+      ids -> Result.ofAsync(new MultipleRecords<>(ids.stream()
+        .map(id -> item(UUID.fromString(id), randomUUID())).toList(), ids.size())),
+      ids -> Result.ofAsync(ids.stream().collect(Collectors.toMap(Function.identity(),
+        id -> user(UUID.fromString(id))))), emptyRequestQueueLookup(),
+      loan -> Result.ofAsync(renewableLoanPolicy(randomUUID(),
+        new AppliedRuleConditions(false, false, false))), renewal,
+      OkapiPermissions.empty(), new JsonObject(), noOpEventPublisher(), control, completion);
+  }
+
   private BulkRenewalCachedDependencies defaultDependencies() {
     return new BulkRenewalCachedDependencies(
       () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),

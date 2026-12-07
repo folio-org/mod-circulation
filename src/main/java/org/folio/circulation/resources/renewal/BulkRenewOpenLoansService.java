@@ -35,6 +35,8 @@ import org.folio.circulation.domain.policy.library.ClosedLibraryStrategyService;
 import org.folio.circulation.domain.validation.Validator;
 import org.folio.circulation.infrastructure.storage.AutomatedPatronBlocksRepository;
 import org.folio.circulation.infrastructure.storage.CalendarRepository;
+import org.folio.circulation.infrastructure.storage.CirculationSettingsRepository;
+import org.folio.circulation.infrastructure.storage.loans.BulkRenewalJobRepository;
 import org.folio.circulation.infrastructure.storage.SettingsRepository;
 import org.folio.circulation.infrastructure.storage.feesandfines.FeeFineOwnerRepository;
 import org.folio.circulation.infrastructure.storage.feesandfines.FeeFineRepository;
@@ -70,26 +72,25 @@ public class BulkRenewOpenLoansService {
 
   private final BulkRenewalJobGuard guard;
   private final DetachedContextJobRunner jobRunner;
+  private final HttpClient httpClient;
 
   public BulkRenewOpenLoansService(BulkRenewalJobGuard guard,
     DetachedContextJobRunner jobRunner) {
 
     this.guard = guard;
     this.jobRunner = jobRunner;
+    this.httpClient = null;
   }
 
-  /**
-   * Production factory: wraps the real {@link RealBackgroundJobRunner} so that callers
-   * do not need to know about it.
-   */
-  public static BulkRenewOpenLoansService forHttpClient(BulkRenewalJobGuard guard,
-    HttpClient httpClient) {
+  private BulkRenewOpenLoansService(HttpClient httpClient) {
+    this.httpClient = java.util.Objects.requireNonNull(httpClient);
+    this.guard = null;
+    this.jobRunner = null;
+  }
 
-    return new BulkRenewOpenLoansService(guard,
-      (jobId, detachedContext) -> new RealBackgroundJobRunner(httpClient,
-        detachedContext != null ? detachedContext : new BulkRenewalWebContext(Map.of()))
-        .create()
-        .run(jobId));
+  /** Production starts always use tenant coordination and durable job records. */
+  public static BulkRenewOpenLoansService forHttpClient(HttpClient httpClient) {
+    return new BulkRenewOpenLoansService(httpClient);
   }
 
   /**
@@ -107,9 +108,33 @@ public class BulkRenewOpenLoansService {
   }
 
   public boolean trigger(BulkRenewalWebContext detachedContext) {
+    if (httpClient != null) {
+      throw new IllegalStateException("Use triggerAsync for persisted bulk renewal jobs");
+    }
     log.debug("bulk renewal detached context headers={}",
       detachedContext == null ? "" : headersAsString(detachedContext.getHeaders()));
     return triggerInternal(jobId -> jobRunner.run(jobId, detachedContext));
+  }
+
+  public CompletableFuture<Result<Boolean>> triggerAsync(BulkRenewalWebContext detachedContext) {
+    if (httpClient == null) {
+      return Result.ofAsync(() -> trigger(detachedContext));
+    }
+    try {
+      WebContext context = new WebContext(detachedContext.getHeaders(),
+        detachedContext.getVertxContext());
+      String tenant = java.util.Objects.requireNonNull(context.getTenantId(), "Tenant is required");
+      Clients clients = Clients.create(context, httpClient);
+      BulkRenewalInvocationLock lock = new BulkRenewalInvocationLock(
+        context.getVertxContext().owner(), tenant);
+      return new BulkRenewalCoordinator(tenant, new CirculationSettingsRepository(clients),
+        new SettingsRepository(clients), new BulkRenewalJobRepository(clients), lock,
+        (id, control) -> new RealBackgroundJobRunner(httpClient, detachedContext)
+          .create(control).run(id)).invoke();
+    } catch (Exception exception) {
+      log.error("Unable to initialize bulk renewal invocation", exception);
+      return completedFuture(failedDueToServerError(exception));
+    }
   }
 
   public static CompletableFuture<Result<Void>> noOpRunner() {
@@ -231,21 +256,32 @@ public class BulkRenewOpenLoansService {
     private final PageProcessor pageProcessor;
     private final PageCompletionHandler pageCompletionHandler;
     private final BulkRenewalWebContext detachedContext;
+    private final BulkRenewalJobControl control;
 
     RealJobComponents(GetManyRecordsRepository<Loan> repository, Result<CqlQuery> query,
       PageProcessor pageProcessor, PageCompletionHandler pageCompletionHandler,
       BulkRenewalWebContext detachedContext) {
 
+      this(repository, query, pageProcessor, pageCompletionHandler, detachedContext, null);
+    }
+
+    RealJobComponents(GetManyRecordsRepository<Loan> repository, Result<CqlQuery> query,
+      PageProcessor pageProcessor, PageCompletionHandler pageCompletionHandler,
+      BulkRenewalWebContext detachedContext, BulkRenewalJobControl control) {
       this.repository = repository;
       this.query = query;
       this.pageProcessor = pageProcessor;
       this.pageCompletionHandler = pageCompletionHandler;
       this.detachedContext = detachedContext;
+      this.control = control;
     }
 
     CompletableFuture<Result<Void>> run(String jobId) {
       AtomicInteger pageCounter = new AtomicInteger();
-      PageableFetcher<Loan> fetcher = new PageableFetcher<>(repository);
+      GetManyRecordsRepository<Loan> guardedRepository = control == null ? repository :
+        (cql, limit, offset) -> control.canDispatch().thenCompose(result -> result.after(allowed ->
+          allowed ? repository.getMany(cql, limit, offset) : Result.ofAsync(MultipleRecords.empty())));
+      PageableFetcher<Loan> fetcher = new PageableFetcher<>(guardedRepository);
       String triggeringUserId = detachedContext.getUserId();
 
       return query.after(cqlQuery -> fetcher.processPages(cqlQuery, records -> {
@@ -278,7 +314,7 @@ public class BulkRenewOpenLoansService {
       this.detachedContext = detachedContext;
     }
 
-    RealJobComponents create() {
+    RealJobComponents create(BulkRenewalJobControl control) {
       WebContext context = new WebContext(
         detachedContext.getHeaders(), detachedContext.getVertxContext());
       Clients clients = Clients.create(context, httpClient);
@@ -310,13 +346,13 @@ public class BulkRenewOpenLoansService {
           errorHandler, okapiPermissions, automatedPatronBlocksRepository),
         okapiPermissions,
         renewalRequest,
-        new EventPublisher(clients));
+        new EventPublisher(clients), control,
+        pageContext -> processSuccessfulRenewals(clients, loanRepository, itemRepository,
+          overdueFinePolicyRepository, pageContext));
 
       return new RealJobComponents(loanRepository, loanRepository.createOpenLoanPageQuery(),
         pageProcessor::processPage,
-        pageContext -> processSuccessfulRenewals(clients, loanRepository, itemRepository,
-          overdueFinePolicyRepository, pageContext),
-        detachedContext);
+        pageContext -> Result.emptyAsync(), detachedContext, control);
     }
 
     private CompletableFuture<Result<RenewalContext>> renewLoan(Clients clients,

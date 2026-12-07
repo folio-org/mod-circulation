@@ -97,6 +97,16 @@ public class SettingsRepository {
       }));
   }
 
+  /** Scheduling must fail closed if the tenant timezone cannot be determined. */
+  public CompletableFuture<Result<ZoneId>> lookupRequiredTimeZone() {
+    return localeClient.get().thenApply(result -> result.next(response -> {
+      if (response.getStatusCode() != 200) {
+        return Result.failed(new org.folio.circulation.support.ForwardOnFailure(response));
+      }
+      return Result.of(() -> ZoneId.of(response.getJson().getString(TIMEZONE_KEY)));
+    }));
+  }
+
   private Result<ZoneId> extractTimeZoneFromLocaleResponse(Response localeResponse) {
     log.info("extractTimeZoneFromLocaleResponse:: status code: {}", localeResponse.getStatusCode());
 
