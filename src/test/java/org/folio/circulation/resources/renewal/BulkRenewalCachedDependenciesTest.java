@@ -131,6 +131,25 @@ class BulkRenewalCachedDependenciesTest {
     assertEquals(2, lookups.get());
   }
 
+  @Test
+  void shouldRetryOnNextCallWhenPendingFetchFailsAsynchronously() {
+    var lookups = new AtomicInteger();
+    var policy = loanPolicy(UUID.randomUUID());
+    var pending = new CompletableFuture<Result<LoanPolicy>>();
+    var dependencies = dependencies();
+    Function<String, CompletableFuture<Result<LoanPolicy>>> fetcher = id ->
+      lookups.incrementAndGet() == 1
+        ? pending
+        : completedFuture(succeeded(policy));
+
+    var chained = dependencies.getLoanPolicy(policy.getId(), fetcher)
+      .thenCompose(first -> dependencies.getLoanPolicy(policy.getId(), fetcher));
+    pending.complete(CommonFailures.<LoanPolicy>failedDueToServerError("storage down"));
+
+    assertSame(policy, chained.join().value());
+    assertEquals(2, lookups.get());
+  }
+
   private BulkRenewalCachedDependencies dependencies() {
     return new BulkRenewalCachedDependencies(
       () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),

@@ -68,15 +68,13 @@ public class BulkRenewalCachedDependencies {
     CompletableFuture<Result<LoanPolicy>> future =
       loanPolicies.computeIfAbsent(policyId, policyFetcher);
 
-    // Attached after computeIfAbsent: a synchronously failed future would otherwise be
-    // removed before it is stored, and then stay cached.
-    future.whenComplete((result, error) -> {
+    // Returning the derived future makes evicting a failed entry run before the caller's
+    // continuation, so the next loan does not read the failed entry.
+    return future.whenComplete((result, error) -> {
       if (error != null || result == null || result.failed()) {
         loanPolicies.remove(policyId, future);
       }
     });
-
-    return future;
   }
 
   public CompletableFuture<Result<OverdueFinePolicy>> getOverdueFinePolicy(String policyId,
