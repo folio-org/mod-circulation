@@ -10,6 +10,7 @@ import static org.folio.circulation.support.results.Result.succeeded;
 import static org.mockito.ArgumentMatchers.any;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -345,6 +346,24 @@ class BulkRenewOpenLoansServiceTest {
     assertEquals(loanPolicy, secondResult.value());
     verify(loanPolicyRepository).getLoanPolicyWithSchedulesById("policy-1");
     verify(loanPolicyRepository, never()).lookupPolicyId(firstLoan);
+  }
+
+  @Test
+  void shouldLogWarningAndSkipPolicyFetchWhenLoanHasNoLoanPolicyId() {
+    var loanPolicyRepository = mock(LoanPolicyRepository.class);
+    var cachedDependencies = new BulkRenewalCachedDependencies(
+      () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),
+      () -> completedFuture(succeeded(java.time.ZoneId.of("UTC"))));
+    var loan = loan(1);
+
+    var result = BulkRenewOpenLoansService.RealRunnerFactories.loanPolicyResolver(
+      cachedDependencies, loanPolicyRepository).apply(loan).join();
+
+    assertTrue(result.succeeded());
+    assertNull(result.value().getId());
+    verify(loanPolicyRepository, never()).getLoanPolicyWithSchedulesById(any(String.class));
+    assertTrue(appender.hasMessageContaining("has no loan policy id"));
+    assertTrue(appender.hasMessageContaining(loan.getId()));
   }
 
   @Test
