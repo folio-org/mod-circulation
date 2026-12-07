@@ -99,58 +99,27 @@ class BulkRenewalPageProcessorTest {
   }
 
   @Test
-  void shouldReuseLoanPoliciesAcrossPagesWhenIdsAndAppliedRuleConditionsRepeat() {
+  void shouldReuseLoanPoliciesAcrossPagesWhenIdsRepeat() {
     var loanPolicyLookups = new AtomicInteger();
     var policyId = randomUUID();
-    var firstPageConditions = new AppliedRuleConditions(true, false, true);
-    var secondPageConditions = new AppliedRuleConditions(true, false, true);
-    var loanPolicy = loanPolicy(policyId, firstPageConditions);
-
+    var loanPolicy = loanPolicy(policyId, new AppliedRuleConditions(false, false, false));
     var dependencies = new BulkRenewalCachedDependencies(
       () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),
       () -> completedFuture(succeeded(ZoneId.of("UTC"))));
 
     assertSame(loanPolicy, dependencies.getLoanPolicy(policyId.toString(),
-      firstPageConditions, (ignoredId, ignoredConditions) -> {
+      ignoredId -> {
         loanPolicyLookups.incrementAndGet();
         return completedFuture(succeeded(loanPolicy));
       }).join().value());
 
     assertSame(loanPolicy, dependencies.getLoanPolicy(policyId.toString(),
-      secondPageConditions, (ignoredId, ignoredConditions) -> {
+      ignoredId -> {
         loanPolicyLookups.incrementAndGet();
         return completedFuture(succeeded(loanPolicy));
       }).join().value());
 
     assertEquals(1, loanPolicyLookups.get());
-  }
-
-  @Test
-  void shouldNotCollapseLoanPoliciesWhenAppliedRuleConditionsDiffer() {
-    var loanPolicyLookups = new AtomicInteger();
-    var policyId = randomUUID();
-    var firstConditions = new AppliedRuleConditions(true, false, false);
-    var secondConditions = new AppliedRuleConditions(false, true, false);
-    var firstPolicy = loanPolicy(policyId, firstConditions);
-    var secondPolicy = loanPolicy(policyId, secondConditions);
-
-    var dependencies = new BulkRenewalCachedDependencies(
-      () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),
-      () -> completedFuture(succeeded(ZoneId.of("UTC"))));
-
-    assertSame(firstPolicy, dependencies.getLoanPolicy(policyId.toString(),
-      firstConditions, (ignoredId, ignoredConditions) -> {
-        loanPolicyLookups.incrementAndGet();
-        return completedFuture(succeeded(firstPolicy));
-      }).join().value());
-
-    assertSame(secondPolicy, dependencies.getLoanPolicy(policyId.toString(),
-      secondConditions, (ignoredId, ignoredConditions) -> {
-        loanPolicyLookups.incrementAndGet();
-        return completedFuture(succeeded(secondPolicy));
-      }).join().value());
-
-    assertEquals(2, loanPolicyLookups.get());
   }
 
   @Test
@@ -426,8 +395,8 @@ class BulkRenewalPageProcessorTest {
         policyResolutionLookups.incrementAndGet();
         assertNotNull(loan.getItem());
         assertNotNull(loan.getUser());
-        return dependencies.getLoanPolicy(policyId.toString(), conditions,
-          (ignoredId, ignoredConditions) -> {
+        return dependencies.getLoanPolicy(policyId.toString(),
+          ignoredId -> {
             loanPolicyLookups.incrementAndGet();
             return completedFuture(succeeded(loanPolicy));
           });

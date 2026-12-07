@@ -217,11 +217,8 @@ public class BulkRenewOpenLoansService {
       BulkRenewalCachedDependencies cachedDependencies,
       LoanPolicyRepository loanPolicyRepository) {
 
-      return loan -> loanPolicyRepository.lookupPolicyForBulkRenewal(loan, cachedDependencies)
-        .thenCompose(matchResult -> matchResult.after(match -> cachedDependencies.getLoanPolicy(
-          match.getPolicyId(),
-          match.getAppliedRuleConditions(),
-          loanPolicyRepository::lookupPolicy)));
+      return loan -> cachedDependencies.getLoanPolicy(loan.getLoanPolicyId(),
+        loanPolicyRepository::getLoanPolicyWithSchedulesById);
     }
   }
 

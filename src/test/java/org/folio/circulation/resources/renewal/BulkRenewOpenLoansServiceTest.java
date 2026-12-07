@@ -56,8 +56,6 @@ import org.folio.circulation.resources.handlers.error.OverridingErrorHandler;
 import org.folio.circulation.services.EventPublishingService;
 import org.folio.circulation.support.Clients;
 import org.folio.circulation.support.CollectionResourceClient;
-import org.folio.circulation.rules.AppliedRuleConditions;
-import org.folio.circulation.rules.CirculationRuleMatch;
 import org.folio.circulation.support.ValidationErrorFailure;
 import org.folio.circulation.support.fetching.GetManyRecordsRepository;
 import org.folio.circulation.support.http.OkapiPermissions;
@@ -325,28 +323,28 @@ class BulkRenewOpenLoansServiceTest {
   }
 
   @Test
-  void shouldUseFullLoanCompatiblePolicyResolver() {
+  void shouldResolveLoanPolicyByLoanPolicyIdOnlyAndCachePerPolicyId() {
     var loanPolicyRepository = mock(LoanPolicyRepository.class);
     var cachedDependencies = new BulkRenewalCachedDependencies(
       () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),
       () -> completedFuture(succeeded(java.time.ZoneId.of("UTC"))));
-    var loan = loanWithItemAndUser(1);
+    var firstLoan = Loan.from(loan(1).asJson().put("loanPolicyId", "policy-1"));
+    var secondLoan = Loan.from(loan(2).asJson().put("loanPolicyId", "policy-1"));
     var loanPolicy = mock(LoanPolicy.class);
-    var match = new CirculationRuleMatch("policy-1",
-      new AppliedRuleConditions(true, true, true));
 
-    when(loanPolicyRepository.lookupPolicyForBulkRenewal(loan, cachedDependencies))
-      .thenReturn(completedFuture(succeeded(match)));
-    when(loanPolicyRepository.lookupPolicy("policy-1", match.getAppliedRuleConditions()))
+    when(loanPolicyRepository.getLoanPolicyWithSchedulesById("policy-1"))
       .thenReturn(completedFuture(succeeded(loanPolicy)));
 
-    var result = BulkRenewOpenLoansService.RealRunnerFactories.loanPolicyResolver(
-      cachedDependencies, loanPolicyRepository).apply(loan).join();
+    var resolver = BulkRenewOpenLoansService.RealRunnerFactories.loanPolicyResolver(
+      cachedDependencies, loanPolicyRepository);
+    var firstResult = resolver.apply(firstLoan).join();
+    var secondResult = resolver.apply(secondLoan).join();
 
-    assertTrue(result.succeeded());
-    assertEquals(loanPolicy, result.value());
-    verify(loanPolicyRepository).lookupPolicyForBulkRenewal(loan, cachedDependencies);
-    verify(loanPolicyRepository, never()).lookupPolicyId(loan);
+    assertTrue(firstResult.succeeded());
+    assertEquals(loanPolicy, firstResult.value());
+    assertEquals(loanPolicy, secondResult.value());
+    verify(loanPolicyRepository).getLoanPolicyWithSchedulesById("policy-1");
+    verify(loanPolicyRepository, never()).lookupPolicyId(firstLoan);
   }
 
   @Test
