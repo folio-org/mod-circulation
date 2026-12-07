@@ -99,6 +99,14 @@ public class LoanPolicyRepository extends CirculationPolicyRepository<LoanPolicy
       .fetch(loanPolicyId);
   }
 
+  public CompletableFuture<Result<LoanPolicy>> getLoanPolicyWithSchedulesById(
+    String loanPolicyId) {
+
+    log.debug("getLoanPolicyWithSchedulesById:: parameters loanPolicyId: {}", loanPolicyId);
+    return getLoanPolicyById(loanPolicyId)
+      .thenComposeAsync(r -> r.after(this::lookupSchedules));
+  }
+
   public CompletableFuture<Result<MultipleRecords<Loan>>> findLoanPoliciesForLoans(MultipleRecords<Loan> multipleLoans) {
     log.debug("findLoanPoliciesForLoans:: parameters multipleLoans: {}",
       () -> multipleRecordsAsString(multipleLoans));
