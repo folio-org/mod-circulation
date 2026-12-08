@@ -65,7 +65,8 @@ public class Clients {
   private final CollectionResourceClient userLoanAnonymizationPreferencesStorageClient;
   private final CollectionResourceClient patronActionSessionsStorageClient;
   private final CollectionResourceClient patronExpiredSessionsStorageClient;
-  private final GetManyRecordsClient userManualBlocksStorageClient;
+  private final CollectionResourceClient userManualBlocksStorageClient;
+  private final CollectionResourceClient manualBlockTemplatesClient;
   private final CollectionResourceClient noticeTemplatesClient;
   private final CollectionResourceClient checkInStorageClient;
   private final CollectionResourceClient automatedPatronBlocksClient;
@@ -152,6 +153,7 @@ public class Clients {
       patronActionSessionsStorageClient = createPatronActionSessionsStorageClient(client, context);
       patronExpiredSessionsStorageClient = createPatronExpiredSessionsStorageClient(client, context);
       userManualBlocksStorageClient = createUserManualBlocksStorageClient(client, context);
+      manualBlockTemplatesClient = createManualBlockTemplatesClient(client, context);
       noticeTemplatesClient = createNoticeTemplatesClient(client, context);
       checkInStorageClient = createCheckInStorageClient(client, context);
       automatedPatronBlocksClient = createAutomatedPatronBlocksClient(client, context);
@@ -384,8 +386,12 @@ public class Clients {
     return patronExpiredSessionsStorageClient;
   }
 
-  public GetManyRecordsClient userManualBlocksStorageClient() {
+  public CollectionResourceClient userManualBlocksStorageClient() {
     return userManualBlocksStorageClient;
+  }
+
+  public CollectionResourceClient manualBlockTemplatesClient() {
+    return manualBlockTemplatesClient;
   }
 
   public CollectionResourceClient checkInStorageClient() {
@@ -863,11 +869,18 @@ public class Clients {
       "/patron-action-session-storage");
   }
 
-  private static GetManyRecordsClient createUserManualBlocksStorageClient(
+  private static CollectionResourceClient createUserManualBlocksStorageClient(
     OkapiHttpClient client, WebContext context)
     throws MalformedURLException {
 
     return getCollectionResourceClient(client, context, "/manualblocks");
+  }
+
+  private static CollectionResourceClient createManualBlockTemplatesClient(
+    OkapiHttpClient client, WebContext context)
+    throws MalformedURLException {
+
+    return getCollectionResourceClient(client, context, "/manual-block-templates");
   }
 
   private CollectionResourceClient createNoticeTemplatesClient(

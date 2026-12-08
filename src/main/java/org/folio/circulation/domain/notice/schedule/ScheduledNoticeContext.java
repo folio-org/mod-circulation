@@ -3,6 +3,7 @@ package org.folio.circulation.domain.notice.schedule;
 import org.folio.circulation.domain.Account;
 import org.folio.circulation.domain.FeeFineAction;
 import org.folio.circulation.domain.Loan;
+import org.folio.circulation.domain.ManualBlockTemplate;
 import org.folio.circulation.domain.Request;
 import org.folio.circulation.domain.representations.logs.NoticeLogContextItem;
 
@@ -27,4 +28,5 @@ public class ScheduledNoticeContext {
   private boolean lostItemFeesForAgedToLostNoticeExist;
   private JsonObject noticeContext;
   private NoticeLogContextItem noticeLogContextItem;
+  private ManualBlockTemplate blockTemplate;
 }

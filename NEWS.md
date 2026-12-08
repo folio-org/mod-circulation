@@ -13,6 +13,7 @@
 * Expose check-in GET endpoints ([CIRC-2684](https://folio-org.atlassian.net/browse/CIRC-2684))
 * Resync the users' loan anonymization preferences from mod-users every night, requires `loan-anonymization-preference-storage` 1.0 ([CIRC-2699](https://folio-org.atlassian.net/browse/CIRC-2699))
 * Cap hold-shelf expiration date at the end of loan's due date for use-at-location loans put on hold ([CIRC-2681](https://folio-org.atlassian.net/browse/CIRC-2681))
+* Create a patron block from the block template of a reminder fee sequence, requires `manual-block-templates.item.get`, `manualblocks.item.get` and `manualblocks.item.post` module permissions ([CIRC-2717](https://folio-org.atlassian.net/browse/CIRC-2717))
 
 ## 24.5.0 2026-04-14
 * Allow HTTP Connection Pool to be Configurable ([CIRC-2279](https://folio-org.atlassian.net/browse/CIRC-2279))
