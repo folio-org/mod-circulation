@@ -320,6 +320,14 @@ public class FakeOkapi extends AbstractVerticle {
       .register(router);
 
     new FakeStorageModuleBuilder()
+      .withRecordName("manual block template")
+      .withCollectionPropertyName("manualBlockTemplates")
+      .withRootPath("/manual-block-templates")
+      .withRequiredProperties("name")
+      .create()
+      .register(router);
+
+    new FakeStorageModuleBuilder()
       .withRecordName("scheduled notice")
       .withCollectionPropertyName("scheduledNotices")
       .withRootPath("/scheduled-notice-storage/scheduled-notices")

@@ -296,6 +296,14 @@ public class InterfaceUrls {
     return APITestContext.viaOkapiModuleUrl("/manualblocks");
   }
 
+  static URL manualBlocksUrl(String subPath) {
+    return APITestContext.viaOkapiModuleUrl("/manualblocks" + subPath);
+  }
+
+  static URL manualBlockTemplatesUrl(String subPath) {
+    return APITestContext.viaOkapiModuleUrl("/manual-block-templates" + subPath);
+  }
+
   static URL automatedPatronBlocksStorageUrl() {
     return APITestContext.viaOkapiModuleUrl("/automated-patron-blocks");
   }
