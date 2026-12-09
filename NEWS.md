@@ -13,6 +13,7 @@
 * Expose check-in GET endpoints ([CIRC-2684](https://folio-org.atlassian.net/browse/CIRC-2684))
 * Resync the users' loan anonymization preferences from mod-users every night, requires `loan-anonymization-preference-storage` 1.0 ([CIRC-2699](https://folio-org.atlassian.net/browse/CIRC-2699))
 * Cap hold-shelf expiration date at the end of loan's due date for use-at-location loans put on hold ([CIRC-2681](https://folio-org.atlassian.net/browse/CIRC-2681))
+* Support notice format `None` for reminder fees: charge the fee and schedule the next reminder without fetching a template or sending a notice, requires `scheduled-notice-storage` 0.7 ([CIRC-2715](https://folio-org.atlassian.net/browse/CIRC-2715))
 
 ## 24.5.0 2026-04-14
 * Allow HTTP Connection Pool to be Configurable ([CIRC-2279](https://folio-org.atlassian.net/browse/CIRC-2279))

@@ -135,6 +135,20 @@ public class OverdueFinePoliciesFixture {
     return overdueFinePolicyRecordCreator.createIfAbsent(policy.create());
   }
 
+  public IndividualResource remindersOneDayBetweenSomeWithoutNotice() {
+    OverdueFinePolicyWithReminderFeesBuilder policy = new OverdueFinePolicyWithReminderFeesBuilder(
+      UUID.randomUUID(),
+      "Reminder fee policy 1-1-1: first and third without notice")
+      .withAddedReminderEntry(1, "day", 1.50,
+        "None", null)
+      .withAddedReminderEntry(1, "day", 1.00,
+        "Email", SECOND_REMINDER_TEMPLATE_ID.toString())
+      .withAddedReminderEntry(1, "day", 2.15,
+        "None", null)
+      .withCanSendReminderUponClosedDay(true);
+    return overdueFinePolicyRecordCreator.createIfAbsent(policy.create());
+  }
+
   public IndividualResource create(NoticePolicyBuilder noticePolicy) {
     return overdueFinePolicyRecordCreator.createIfAbsent(noticePolicy);
   }

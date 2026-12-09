@@ -83,7 +83,7 @@ public class PatronNoticePolicyMapper implements Function<JsonObject, Result<Pat
 
   private Result<NoticeFormat> getNoticeFormat(JsonObject representation) {
     NoticeFormat noticeFormat = NoticeFormat.from(representation.getString(FORMAT));
-    if (noticeFormat == NoticeFormat.UNKNOWN) {
+    if (noticeFormat == NoticeFormat.UNKNOWN || noticeFormat == NoticeFormat.NONE) {
       return failed(getPolicyParsingFailure("unexpected notice format"));
     }
     return succeeded(noticeFormat);
