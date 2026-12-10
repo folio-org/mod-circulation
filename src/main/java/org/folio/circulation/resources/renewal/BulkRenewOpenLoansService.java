@@ -1,5 +1,6 @@
 package org.folio.circulation.resources.renewal;
 
+import static java.util.Objects.requireNonNull;
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.folio.circulation.resources.handlers.error.CirculationErrorType.USER_IS_BLOCKED_AUTOMATICALLY;
 import static org.folio.circulation.resources.handlers.error.CirculationErrorType.USER_IS_BLOCKED_MANUALLY;
@@ -50,6 +51,7 @@ import org.folio.circulation.infrastructure.storage.users.UserRepository;
 import org.folio.circulation.resources.LoanNoticeSender;
 import org.folio.circulation.resources.context.RenewalContext;
 import org.folio.circulation.resources.handlers.error.CirculationErrorHandler;
+import org.folio.circulation.resources.renewal.BulkRenewalPageProcessor.PageDataSources;
 import org.folio.circulation.services.CirculationSettingsService;
 import org.folio.circulation.services.EventPublisher;
 import org.folio.circulation.services.FeeFineFacade;
@@ -83,7 +85,7 @@ public class BulkRenewOpenLoansService {
   }
 
   private BulkRenewOpenLoansService(HttpClient httpClient) {
-    this.httpClient = java.util.Objects.requireNonNull(httpClient);
+    this.httpClient = requireNonNull(httpClient);
     this.guard = null;
     this.jobRunner = null;
   }
@@ -123,7 +125,7 @@ public class BulkRenewOpenLoansService {
     try {
       WebContext context = new WebContext(detachedContext.getHeaders(),
         detachedContext.getVertxContext());
-      String tenant = java.util.Objects.requireNonNull(context.getTenantId(), "Tenant is required");
+      String tenant = requireNonNull(context.getTenantId(), "Tenant is required");
       Clients clients = Clients.create(context, httpClient);
       BulkRenewalInvocationLock lock = new BulkRenewalInvocationLock(
         context.getVertxContext().owner(), tenant);
@@ -278,9 +280,13 @@ public class BulkRenewOpenLoansService {
 
     CompletableFuture<Result<Void>> run(String jobId) {
       AtomicInteger pageCounter = new AtomicInteger();
-      GetManyRecordsRepository<Loan> guardedRepository = control == null ? repository :
-        (cql, limit, offset) -> control.canDispatch().thenCompose(result -> result.after(allowed ->
-          allowed ? repository.getMany(cql, limit, offset) : Result.ofAsync(MultipleRecords.empty())));
+      GetManyRecordsRepository<Loan> guardedRepository = repository;
+      if (control != null) {
+        guardedRepository = (cql, limit, offset) -> control.canDispatch()
+          .thenCompose(result -> result.after(allowed -> Boolean.TRUE.equals(allowed)
+            ? repository.getMany(cql, limit, offset)
+            : Result.ofAsync(MultipleRecords.empty())));
+      }
       PageableFetcher<Loan> fetcher = new PageableFetcher<>(guardedRepository);
       String triggeringUserId = detachedContext.getUserId();
 
@@ -336,12 +342,12 @@ public class BulkRenewOpenLoansService {
       JsonObject renewalRequest = new JsonObject();
       RenewByBarcodeResource renewResource = new RenewByBarcodeResource(httpClient);
 
-      BulkRenewalPageProcessor pageProcessor = new BulkRenewalPageProcessor(
-        cachedDependencies,
+      PageDataSources dataSources = new PageDataSources(cachedDependencies,
         RealRunnerFactories.itemFetcher(itemRepository),
         RealRunnerFactories.userFetcher(userRepository),
         requestQueueLookup,
-        RealRunnerFactories.loanPolicyResolver(cachedDependencies, loanPolicyRepository),
+        RealRunnerFactories.loanPolicyResolver(cachedDependencies, loanPolicyRepository));
+      BulkRenewalPageProcessor pageProcessor = new BulkRenewalPageProcessor(dataSources,
         (renewalContext, errorHandler) -> renewLoan(clients, renewResource, renewalContext,
           errorHandler, okapiPermissions, automatedPatronBlocksRepository),
         okapiPermissions,

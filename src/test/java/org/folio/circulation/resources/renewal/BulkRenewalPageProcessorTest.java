@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.ZoneId;
@@ -871,7 +872,7 @@ class BulkRenewalPageProcessorTest {
     assertTrue(result.join().succeeded());
     assertEquals(1, dispatched.get());
     assertEquals(1, stored.get());
-    org.mockito.Mockito.verify(control).recordRenewal(true);
+    verify(control).recordRenewal(true);
   }
 
   @Test
@@ -900,13 +901,14 @@ class BulkRenewalPageProcessorTest {
       CompletableFuture<Result<RenewalContext>>> renewal,
     BulkRenewOpenLoansService.PageCompletionHandler completion) {
 
-    return new BulkRenewalPageProcessor(defaultDependencies(),
+    var dataSources = new BulkRenewalPageProcessor.PageDataSources(defaultDependencies(),
       ids -> Result.ofAsync(new MultipleRecords<>(ids.stream()
         .map(id -> item(UUID.fromString(id), randomUUID())).toList(), ids.size())),
       ids -> Result.ofAsync(ids.stream().collect(Collectors.toMap(Function.identity(),
         id -> user(UUID.fromString(id))))), emptyRequestQueueLookup(),
       loan -> Result.ofAsync(renewableLoanPolicy(randomUUID(),
-        new AppliedRuleConditions(false, false, false))), renewal,
+        new AppliedRuleConditions(false, false, false))));
+    return new BulkRenewalPageProcessor(dataSources, renewal,
       OkapiPermissions.empty(), new JsonObject(), noOpEventPublisher(), control, completion);
   }
 
@@ -931,8 +933,9 @@ class BulkRenewalPageProcessorTest {
     BiFunction<RenewalContext, CirculationErrorHandler,
       CompletableFuture<Result<RenewalContext>>> renewalCoordinator) {
 
-    return new BulkRenewalPageProcessor(dependencies, itemFetcher, userFetcher,
-      requestQueueLookup, loanPolicyResolver, renewalCoordinator,
+    var dataSources = new BulkRenewalPageProcessor.PageDataSources(dependencies, itemFetcher,
+      userFetcher, requestQueueLookup, loanPolicyResolver);
+    return new BulkRenewalPageProcessor(dataSources, renewalCoordinator,
       OkapiPermissions.empty(), new JsonObject(), noOpEventPublisher());
   }
 

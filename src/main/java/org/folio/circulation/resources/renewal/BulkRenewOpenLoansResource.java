@@ -49,7 +49,7 @@ public class BulkRenewOpenLoansResource extends Resource {
     service.triggerAsync(detachedContext).thenAccept(result -> {
       if (result.failed()) {
         context.write(result.cause());
-      } else if (!result.value() && !routingContext.normalizedPath()
+      } else if (!Boolean.TRUE.equals(result.value()) && !routingContext.normalizedPath()
           .equals("/circulation/automatic-bulk-renewal")) {
         context.write(new BadRequestFailure("bulk renewal job active or outside renewal time window"));
       } else {

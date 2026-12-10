@@ -4,6 +4,7 @@ import static java.util.function.Function.identity;
 import static org.folio.circulation.support.http.client.CqlQuery.exactMatch;
 import static org.folio.circulation.support.http.client.CqlQuery.exactMatchAny;
 import static org.folio.circulation.support.json.JsonPropertyFetcher.getProperty;
+import static org.folio.circulation.support.results.Result.failed;
 import static org.folio.circulation.support.results.Result.succeeded;
 
 import java.lang.invoke.MethodHandles;
@@ -23,6 +24,7 @@ import org.folio.circulation.domain.configuration.CheckoutLockConfiguration;
 import org.folio.circulation.domain.configuration.RequestQueueLockConfiguration;
 import org.folio.circulation.support.Clients;
 import org.folio.circulation.support.CollectionResourceClient;
+import org.folio.circulation.support.ForwardOnFailure;
 import org.folio.circulation.support.GetManyRecordsClient;
 import org.folio.circulation.support.http.client.CqlQuery;
 import org.folio.circulation.support.http.client.PageLimit;
@@ -101,7 +103,7 @@ public class SettingsRepository {
   public CompletableFuture<Result<ZoneId>> lookupRequiredTimeZone() {
     return localeClient.get().thenApply(result -> result.next(response -> {
       if (response.getStatusCode() != 200) {
-        return Result.failed(new org.folio.circulation.support.ForwardOnFailure(response));
+        return failed(new ForwardOnFailure(response));
       }
       return Result.of(() -> ZoneId.of(response.getJson().getString(TIMEZONE_KEY)));
     }));

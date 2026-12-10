@@ -29,7 +29,7 @@ class AutomaticRenewalWindowTest {
   @NullAndEmptySource
   @ValueSource(strings = {"6:30", "24:00", "12:60", "06:30:00", "00:00", " 06:30"})
   void rejectsInvalidOrEqualTimes(String end) {
-    assertThrows(IllegalArgumentException.class, () -> AutomaticRenewalWindow.from(
-      new JsonObject().put("startTime", "00:00").put("endTime", end)));
+    JsonObject setting = new JsonObject().put("startTime", "00:00").put("endTime", end);
+    assertThrows(IllegalArgumentException.class, () -> AutomaticRenewalWindow.from(setting));
   }
 }

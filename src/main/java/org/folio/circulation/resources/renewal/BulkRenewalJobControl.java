@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.folio.circulation.infrastructure.storage.loans.BulkRenewalJobRepository;
+import org.folio.circulation.support.results.CommonFailures;
 import org.folio.circulation.support.results.Result;
 import org.folio.circulation.support.utils.ClockUtil;
 
@@ -73,13 +74,15 @@ class BulkRenewalJobControl {
     }
     return save(job -> {
       boolean stopped = stopping || "STOPPING".equals(job.getString("status"));
-      job.put("status", outcome.failed() ? "FAILED" : stopped ? "STOPPED" : "COMPLETED")
-        .put("endedDate", ClockUtil.getZonedDateTime().toInstant().toString());
+      String status = stopped ? "STOPPED" : "COMPLETED";
       if (outcome.failed()) {
+        status = "FAILED";
         job.put("reason", outcome.cause().toString());
       } else if (stopped) {
         job.put("reason", WINDOW_CLOSED);
       }
+      job.put("status", status)
+        .put("endedDate", ClockUtil.getZonedDateTime().toInstant().toString());
     });
   }
 
@@ -94,7 +97,7 @@ class BulkRenewalJobControl {
   }
 
   private <T> CompletableFuture<Result<T>> observe(CompletableFuture<Result<T>> operation) {
-    return operation.exceptionally(error -> failedDueToServerError(error))
+    return operation.exceptionally(CommonFailures::failedDueToServerError)
       .thenApply(result -> {
         if (result.failed()) {
           persistenceFailed = true;

@@ -1,6 +1,7 @@
 package org.folio.circulation.resources.renewal;
 
 import static org.folio.circulation.support.results.CommonFailures.failedDueToServerError;
+import static org.folio.circulation.support.results.Result.emptyAsync;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -16,6 +17,7 @@ import org.folio.circulation.domain.CirculationSetting;
 import org.folio.circulation.infrastructure.storage.CirculationSettingsRepository;
 import org.folio.circulation.infrastructure.storage.SettingsRepository;
 import org.folio.circulation.infrastructure.storage.loans.BulkRenewalJobRepository;
+import org.folio.circulation.support.results.CommonFailures;
 import org.folio.circulation.support.results.Result;
 import org.folio.circulation.support.utils.ClockUtil;
 
@@ -57,7 +59,7 @@ class BulkRenewalCoordinator {
         start(job.getString("id"));
         return true;
       }))
-      .exceptionally(error -> failedDueToServerError(error))
+      .exceptionally(CommonFailures::failedDueToServerError)
       .thenApply(result -> {
         if (result.failed()) {
           log.error("Automatic bulk renewal invocation failed tenant={} cause={}", tenant,
@@ -67,17 +69,21 @@ class BulkRenewalCoordinator {
       });
   }
 
-  private CompletableFuture<Result<JsonObject>> evaluate(boolean inside) {
-    return jobs.findActive().thenCompose(result -> result.after(active -> {
-      if (!active.isEmpty()) {
-        return inside ? Result.ofAsync((JsonObject) null) : stop(active);
-      }
-      return inside ? reserveJob() : Result.ofAsync((JsonObject) null);
-    }));
+  private CompletableFuture<Result<JsonObject>> evaluate(boolean insideWindow) {
+    return jobs.findActive()
+      .thenCompose(result -> result.after(active -> {
+        if (insideWindow && active.isEmpty()) {
+          return reserveJob();
+        }
+        if (!insideWindow && !active.isEmpty()) {
+          return stop(active);
+        }
+        return emptyAsync();
+      }));
   }
 
   private CompletableFuture<Result<JsonObject>> stop(List<JsonObject> active) {
-    CompletableFuture<Result<Void>> stops = Result.emptyAsync();
+    CompletableFuture<Result<Void>> stops = emptyAsync();
     for (JsonObject job : active) {
       BulkRenewalJobControl control = ACTIVE.get(key(job.getString("id")));
       if (control != null) {
@@ -98,7 +104,7 @@ class BulkRenewalCoordinator {
 
   private CompletableFuture<Result<JsonObject>> reserveAfter(JsonObject previous) {
     if (previous != null && Set.of("RUNNING", "STOPPING").contains(previous.getString("status"))) {
-      return Result.ofAsync((JsonObject) null);
+      return emptyAsync();
     }
     // Every completed job has exactly one successor. A unique storage ID makes
     // concurrent starts on separate module instances race on the same POST.
@@ -143,7 +149,7 @@ class BulkRenewalCoordinator {
     } catch (Exception exception) {
       processing = CompletableFuture.completedFuture(failedDueToServerError(exception));
     }
-    processing.exceptionally(error -> failedDueToServerError(error))
+    processing.exceptionally(CommonFailures::failedDueToServerError)
       .thenCompose(outcome -> {
         if (outcome.failed()) {
           log.error("Bulk renewal processing failed jobId={} cause={}", id, outcome.cause());

@@ -5,6 +5,7 @@ import static org.folio.circulation.support.CqlSortClause.descending;
 import static org.folio.circulation.support.http.ResponseMapping.forwardOnFailure;
 import static org.folio.circulation.support.http.ResponseMapping.mapUsingJson;
 import static org.folio.circulation.support.http.client.PageLimit.limit;
+import static org.folio.circulation.support.results.Result.succeeded;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -44,7 +45,7 @@ public class BulkRenewalJobRepository {
   public CompletableFuture<Result<JsonObject>> create(JsonObject job) {
     return client.post(job).thenApply(new ResponseInterpreter<JsonObject>()
       .flatMapOn(201, mapUsingJson(JsonObject::copy))
-      .on(409, Result.succeeded(null))
+      .on(409, succeeded(null))
       .otherwise(forwardOnFailure())::flatMap);
   }
 
@@ -52,7 +53,7 @@ public class BulkRenewalJobRepository {
   public CompletableFuture<Result<JsonObject>> find(String id) {
     return client.get(id).thenApply(new ResponseInterpreter<JsonObject>()
       .flatMapOn(200, mapUsingJson(JsonObject::copy))
-      .on(404, Result.succeeded(null))
+      .on(404, succeeded(null))
       .otherwise(forwardOnFailure())::flatMap);
   }
 
@@ -66,7 +67,7 @@ public class BulkRenewalJobRepository {
   public CompletableFuture<Result<JsonObject>> update(JsonObject job) {
     return client.put(job.getString("id"), job)
       .thenApply(new ResponseInterpreter<Void>()
-        .flatMapOn(204, ignored -> Result.succeeded(null))
+        .flatMapOn(204, ignored -> succeeded(null))
         .otherwise(forwardOnFailure())::flatMap)
       .thenCompose(result -> result.after(ignored -> get(job.getString("id"))));
   }
