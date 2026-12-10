@@ -3,92 +3,160 @@ package org.folio.circulation.resources.renewal;
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.folio.circulation.support.results.Result.succeeded;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.ZoneId;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 import org.folio.circulation.domain.configuration.TlrSettingsConfiguration;
-import org.folio.circulation.rules.AppliedRuleConditions;
-import org.folio.circulation.rules.CirculationRuleMatch;
+import org.folio.circulation.domain.policy.LoanPolicy;
+import org.folio.circulation.support.results.CommonFailures;
 import org.folio.circulation.support.results.Result;
 import org.junit.jupiter.api.Test;
+
+import api.support.builders.LoanPolicyBuilder;
 
 class BulkRenewalCachedDependenciesTest {
 
   @Test
-  void shouldNotCallRulesEngineMoreThanOnceForSameItemTypeLoanTypeLocationPatronGroup() {
-    AtomicInteger rulesEngineCalls = new AtomicInteger();
-    UUID policyId = UUID.randomUUID();
+  void shouldFetchLoanPolicyOnlyOncePerPolicyId() {
+    var lookups = new AtomicInteger();
+    var policy = loanPolicy(UUID.randomUUID());
+    var dependencies = dependencies();
+    Function<String, CompletableFuture<Result<LoanPolicy>>> fetcher = id -> {
+      lookups.incrementAndGet();
+      return completedFuture(succeeded(policy));
+    };
 
-    String materialTypeId = UUID.randomUUID().toString();
-    String loanTypeId     = UUID.randomUUID().toString();
-    String locationId     = UUID.randomUUID().toString();
-    String patronGroupId  = UUID.randomUUID().toString();
+    var first = dependencies.getLoanPolicy(policy.getId(), fetcher).join();
+    var second = dependencies.getLoanPolicy(policy.getId(), fetcher).join();
 
-    CirculationRuleMatch match = new CirculationRuleMatch(policyId.toString(),
-      new AppliedRuleConditions(true, true, true));
-
-    BulkRenewalCachedDependencies deps = new BulkRenewalCachedDependencies(
-      () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),
-      () -> completedFuture(succeeded(ZoneId.of("UTC"))));
-
-    BulkRenewalCachedDependencies.RuleLookupCacheKey key =
-      new BulkRenewalCachedDependencies.RuleLookupCacheKey(
-        materialTypeId, loanTypeId, locationId, patronGroupId);
-
-    Result<CirculationRuleMatch> first = deps.getCirculationRuleMatch(key, () -> {
-      rulesEngineCalls.incrementAndGet();
-      return completedFuture(succeeded(match));
-    }).join();
-
-    Result<CirculationRuleMatch> second = deps.getCirculationRuleMatch(key, () -> {
-      rulesEngineCalls.incrementAndGet();
-      return completedFuture(succeeded(match));
-    }).join();
-
-    assertEquals(1, rulesEngineCalls.get(),
-      "Rules engine must be called exactly once for the same (materialType, loanType, location, patronGroup)");
-    assertSame(match, first.value());
-    assertSame(match, second.value());
+    assertEquals(1, lookups.get());
+    assertSame(policy, first.value());
+    assertSame(policy, second.value());
   }
 
   @Test
-  void shouldCallRulesEngineSeparatelyForDifferentLocations() {
-    AtomicInteger rulesEngineCalls = new AtomicInteger();
-    UUID policyId = UUID.randomUUID();
+  void shouldFetchLoanPolicySeparatelyForDifferentPolicyIds() {
+    var lookups = new AtomicInteger();
+    var dependencies = dependencies();
+    Function<String, CompletableFuture<Result<LoanPolicy>>> fetcher = id -> {
+      lookups.incrementAndGet();
+      return completedFuture(succeeded(loanPolicy(UUID.fromString(id))));
+    };
 
-    String materialTypeId = UUID.randomUUID().toString();
-    String loanTypeId     = UUID.randomUUID().toString();
-    String patronGroupId  = UUID.randomUUID().toString();
-    String locationA      = UUID.randomUUID().toString();
-    String locationB      = UUID.randomUUID().toString();
+    dependencies.getLoanPolicy(UUID.randomUUID().toString(), fetcher).join();
+    dependencies.getLoanPolicy(UUID.randomUUID().toString(), fetcher).join();
 
-    BulkRenewalCachedDependencies deps = new BulkRenewalCachedDependencies(
+    assertEquals(2, lookups.get());
+  }
+
+  @Test
+  void shouldShareInFlightFetchBetweenConcurrentCallers() {
+    var lookups = new AtomicInteger();
+    var policy = loanPolicy(UUID.randomUUID());
+    var pending = new CompletableFuture<Result<LoanPolicy>>();
+    var dependencies = dependencies();
+    Function<String, CompletableFuture<Result<LoanPolicy>>> fetcher = id -> {
+      lookups.incrementAndGet();
+      return pending;
+    };
+
+    var first = dependencies.getLoanPolicy(policy.getId(), fetcher);
+    var second = dependencies.getLoanPolicy(policy.getId(), fetcher);
+    pending.complete(succeeded(policy));
+
+    assertEquals(1, lookups.get());
+    assertSame(policy, first.join().value());
+    assertSame(policy, second.join().value());
+  }
+
+  @Test
+  void shouldReturnUnknownPolicyWithoutFetchingWhenPolicyIdIsNull() {
+    var lookups = new AtomicInteger();
+
+    var result = dependencies().getLoanPolicy(null, id -> {
+      lookups.incrementAndGet();
+      return completedFuture(succeeded(loanPolicy(UUID.randomUUID())));
+    }).join();
+
+    assertTrue(result.succeeded());
+    assertNull(result.value().getId());
+    assertEquals(0, lookups.get());
+  }
+
+  @Test
+  void shouldRetryFetchAfterFailedResultAndThenCacheSuccess() {
+    var lookups = new AtomicInteger();
+    var policy = loanPolicy(UUID.randomUUID());
+    var dependencies = dependencies();
+    Function<String, CompletableFuture<Result<LoanPolicy>>> fetcher = id ->
+      lookups.incrementAndGet() == 1
+        ? completedFuture(CommonFailures.<LoanPolicy>failedDueToServerError("storage down"))
+        : completedFuture(succeeded(policy));
+
+    var failed = dependencies.getLoanPolicy(policy.getId(), fetcher).join();
+    var retried = dependencies.getLoanPolicy(policy.getId(), fetcher).join();
+    var cached = dependencies.getLoanPolicy(policy.getId(), fetcher).join();
+
+    assertTrue(failed.failed());
+    assertSame(policy, retried.value());
+    assertSame(policy, cached.value());
+    assertEquals(2, lookups.get());
+  }
+
+  @Test
+  void shouldRetryFetchAfterExceptionallyCompletedFuture() {
+    var lookups = new AtomicInteger();
+    var policy = loanPolicy(UUID.randomUUID());
+    var dependencies = dependencies();
+    Function<String, CompletableFuture<Result<LoanPolicy>>> fetcher = id -> {
+      if (lookups.incrementAndGet() == 1) {
+        return CompletableFuture.failedFuture(new IllegalStateException("boom"));
+      }
+      return completedFuture(succeeded(policy));
+    };
+
+    var first = dependencies.getLoanPolicy(policy.getId(), fetcher);
+    assertTrue(first.isCompletedExceptionally());
+
+    var retried = dependencies.getLoanPolicy(policy.getId(), fetcher).join();
+
+    assertSame(policy, retried.value());
+    assertEquals(2, lookups.get());
+  }
+
+  @Test
+  void shouldRetryOnNextCallWhenPendingFetchFailsAsynchronously() {
+    var lookups = new AtomicInteger();
+    var policy = loanPolicy(UUID.randomUUID());
+    var pending = new CompletableFuture<Result<LoanPolicy>>();
+    var dependencies = dependencies();
+    Function<String, CompletableFuture<Result<LoanPolicy>>> fetcher = id ->
+      lookups.incrementAndGet() == 1
+        ? pending
+        : completedFuture(succeeded(policy));
+
+    var chained = dependencies.getLoanPolicy(policy.getId(), fetcher)
+      .thenCompose(first -> dependencies.getLoanPolicy(policy.getId(), fetcher));
+    pending.complete(CommonFailures.<LoanPolicy>failedDueToServerError("storage down"));
+
+    assertSame(policy, chained.join().value());
+    assertEquals(2, lookups.get());
+  }
+
+  private BulkRenewalCachedDependencies dependencies() {
+    return new BulkRenewalCachedDependencies(
       () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),
       () -> completedFuture(succeeded(ZoneId.of("UTC"))));
+  }
 
-    BulkRenewalCachedDependencies.RuleLookupCacheKey keyA =
-      new BulkRenewalCachedDependencies.RuleLookupCacheKey(
-        materialTypeId, loanTypeId, locationA, patronGroupId);
-    BulkRenewalCachedDependencies.RuleLookupCacheKey keyB =
-      new BulkRenewalCachedDependencies.RuleLookupCacheKey(
-        materialTypeId, loanTypeId, locationB, patronGroupId);
-
-    deps.getCirculationRuleMatch(keyA, () -> {
-      rulesEngineCalls.incrementAndGet();
-      return completedFuture(succeeded(new CirculationRuleMatch(policyId.toString(),
-        new AppliedRuleConditions(true, true, true))));
-    }).join();
-
-    deps.getCirculationRuleMatch(keyB, () -> {
-      rulesEngineCalls.incrementAndGet();
-      return completedFuture(succeeded(new CirculationRuleMatch(policyId.toString(),
-        new AppliedRuleConditions(true, true, true))));
-    }).join();
-
-    assertEquals(2, rulesEngineCalls.get(),
-      "Rules engine must be called once per distinct location");
+  private LoanPolicy loanPolicy(UUID policyId) {
+    return LoanPolicy.from(new LoanPolicyBuilder().withId(policyId).create());
   }
 }

@@ -118,9 +118,19 @@ public class BulkRenewalPageProcessor {
       itemsResult.after(items -> usersResult.after(users -> {
         List<Loan> enrichedLoans = enrichLoans(loans, items, users);
 
-        return dataSources.requestQueueLookup().lookupByLoanId(enrichedLoans, tlrSettings)
+        List<Loan> validLoans = new ArrayList<>();
+        for (Loan loan : enrichedLoans) {
+          if (loan.getItem() == null || loan.getItem().isNotFound()) {
+            log.warn("buildPreparedPage:: loanId={} itemId={} has no item data, skipping loan from bulk renewal",
+              loan.getId(), loan.getItemId());
+          } else {
+            validLoans.add(loan);
+          }
+        }
+
+        return dataSources.requestQueueLookup().lookupByLoanId(validLoans, tlrSettings)
           .thenApply(requestQueuesResult -> requestQueuesResult.map(requestQueues ->
-            new PreparedPage(enrichedLoans, requestQueues, tlrSettings, timeZone)));
+            new PreparedPage(validLoans, requestQueues, tlrSettings, timeZone)));
       }))));
   }
 

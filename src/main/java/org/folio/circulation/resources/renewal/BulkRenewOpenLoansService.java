@@ -244,11 +244,17 @@ public class BulkRenewOpenLoansService {
       BulkRenewalCachedDependencies cachedDependencies,
       LoanPolicyRepository loanPolicyRepository) {
 
-      return loan -> loanPolicyRepository.lookupPolicyForBulkRenewal(loan, cachedDependencies)
-        .thenCompose(matchResult -> matchResult.after(match -> cachedDependencies.getLoanPolicy(
-          match.getPolicyId(),
-          match.getAppliedRuleConditions(),
-          loanPolicyRepository::lookupPolicy)));
+      return loan -> {
+        String loanPolicyId = loan.getLoanPolicyId();
+
+        if (loanPolicyId == null) {
+          log.warn("loanPolicyResolver:: loanId={} has no loan policy id, excluding from bulk renewal",
+            loan.getId());
+        }
+
+        return cachedDependencies.getLoanPolicy(loanPolicyId,
+          loanPolicyRepository::getLoanPolicyWithSchedulesById);
+      };
     }
   }
 

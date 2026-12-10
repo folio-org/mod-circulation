@@ -19,6 +19,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -44,6 +45,7 @@ import org.folio.circulation.domain.User;
 import org.folio.circulation.domain.configuration.TlrSettingsConfiguration;
 import org.folio.circulation.domain.policy.LoanPolicy;
 import org.folio.circulation.domain.policy.NoFixedDueDateSchedules;
+import org.folio.circulation.domain.policy.FixedDueDateSchedules;
 import org.folio.circulation.domain.policy.OverdueFinePolicy;
 import org.folio.circulation.domain.validation.Validator;
 import org.folio.circulation.rules.AppliedRuleConditions;
@@ -61,6 +63,8 @@ import api.support.builders.LoanPolicyBuilder;
 import api.support.builders.RequestBuilder;
 import api.support.builders.TlrSettingsConfigurationBuilder;
 import api.support.builders.UserBuilder;
+import api.support.builders.FixedDueDateSchedulesBuilder;
+import api.support.builders.FixedDueDateSchedule;
 import io.vertx.core.json.JsonObject;
 import org.folio.circulation.services.EventPublisher;
 
@@ -96,58 +100,27 @@ class BulkRenewalPageProcessorTest {
   }
 
   @Test
-  void shouldReuseLoanPoliciesAcrossPagesWhenIdsAndAppliedRuleConditionsRepeat() {
+  void shouldReuseLoanPoliciesAcrossPagesWhenIdsRepeat() {
     var loanPolicyLookups = new AtomicInteger();
     var policyId = randomUUID();
-    var firstPageConditions = new AppliedRuleConditions(true, false, true);
-    var secondPageConditions = new AppliedRuleConditions(true, false, true);
-    var loanPolicy = loanPolicy(policyId, firstPageConditions);
-
+    var loanPolicy = loanPolicy(policyId, new AppliedRuleConditions(false, false, false));
     var dependencies = new BulkRenewalCachedDependencies(
       () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),
       () -> completedFuture(succeeded(ZoneId.of("UTC"))));
 
     assertSame(loanPolicy, dependencies.getLoanPolicy(policyId.toString(),
-      firstPageConditions, (ignoredId, ignoredConditions) -> {
+      ignoredId -> {
         loanPolicyLookups.incrementAndGet();
         return completedFuture(succeeded(loanPolicy));
       }).join().value());
 
     assertSame(loanPolicy, dependencies.getLoanPolicy(policyId.toString(),
-      secondPageConditions, (ignoredId, ignoredConditions) -> {
+      ignoredId -> {
         loanPolicyLookups.incrementAndGet();
         return completedFuture(succeeded(loanPolicy));
       }).join().value());
 
     assertEquals(1, loanPolicyLookups.get());
-  }
-
-  @Test
-  void shouldNotCollapseLoanPoliciesWhenAppliedRuleConditionsDiffer() {
-    var loanPolicyLookups = new AtomicInteger();
-    var policyId = randomUUID();
-    var firstConditions = new AppliedRuleConditions(true, false, false);
-    var secondConditions = new AppliedRuleConditions(false, true, false);
-    var firstPolicy = loanPolicy(policyId, firstConditions);
-    var secondPolicy = loanPolicy(policyId, secondConditions);
-
-    var dependencies = new BulkRenewalCachedDependencies(
-      () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),
-      () -> completedFuture(succeeded(ZoneId.of("UTC"))));
-
-    assertSame(firstPolicy, dependencies.getLoanPolicy(policyId.toString(),
-      firstConditions, (ignoredId, ignoredConditions) -> {
-        loanPolicyLookups.incrementAndGet();
-        return completedFuture(succeeded(firstPolicy));
-      }).join().value());
-
-    assertSame(secondPolicy, dependencies.getLoanPolicy(policyId.toString(),
-      secondConditions, (ignoredId, ignoredConditions) -> {
-        loanPolicyLookups.incrementAndGet();
-        return completedFuture(succeeded(secondPolicy));
-      }).join().value());
-
-    assertEquals(2, loanPolicyLookups.get());
   }
 
   @Test
@@ -423,8 +396,8 @@ class BulkRenewalPageProcessorTest {
         policyResolutionLookups.incrementAndGet();
         assertNotNull(loan.getItem());
         assertNotNull(loan.getUser());
-        return dependencies.getLoanPolicy(policyId.toString(), conditions,
-          (ignoredId, ignoredConditions) -> {
+        return dependencies.getLoanPolicy(policyId.toString(),
+          ignoredId -> {
             loanPolicyLookups.incrementAndGet();
             return completedFuture(succeeded(loanPolicy));
           });
@@ -690,6 +663,213 @@ class BulkRenewalPageProcessorTest {
     assertEquals(1, result.value().successfulCount());
     assertTrue(!result.value().successfulRenewalContexts().get(0).getLoan()
       .wasDueDateChangedByRecall());
+  }
+
+  @Test
+  void shouldSkipLoanWithNullItemIdAndContinueProcessing() {
+    var validLoanId = randomUUID();
+    var invalidLoanId = randomUUID();
+    var validItemId = randomUUID();
+    var instanceId = randomUUID();
+    var userId = randomUUID();
+    var policyId = randomUUID();
+    var conditions = new AppliedRuleConditions(false, false, false);
+    var user = user(userId);
+
+    // One loan without item (null itemId scenario), one valid loan
+    var invalidLoan = loanWithoutItem(invalidLoanId, null, userId);
+    var validLoan = loan(validLoanId, validItemId, instanceId, userId);
+
+    var processor = pageProcessor(
+      defaultDependencies(),
+      itemIds -> completedFuture(succeeded(new MultipleRecords<>(
+        List.of(item(validItemId, instanceId)), 1))),
+      userIds -> completedFuture(succeeded(Map.of(user.getId(), user))),
+      emptyRequestQueueLookup(),
+      loan -> completedFuture(succeeded(renewableLoanPolicy(policyId, conditions))),
+      noOpRenewalCoordinator());
+
+    var result = processor.processPage(
+      page(invalidLoan, validLoan), "trigger-user", "job-nullitem", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(1, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+    assertEquals(validLoanId.toString(),
+      result.value().successfulRenewalContexts().get(0).getLoan().getId());
+  }
+
+  @Test
+  void shouldSkipLoanWithItemNotFoundAndContinueProcessing() {
+    var validLoanId = randomUUID();
+    var missingItemLoanId = randomUUID();
+    var validItemId = randomUUID();
+    var missingItemId = randomUUID();
+    var instanceId = randomUUID();
+    var userId = randomUUID();
+    var policyId = randomUUID();
+    var conditions = new AppliedRuleConditions(false, false, false);
+    var user = user(userId);
+
+    // Loan with itemId that doesn't come back from itemFetcher
+    var missingItemLoan = loanWithoutItem(missingItemLoanId, missingItemId, userId);
+    var validLoan = loan(validLoanId, validItemId, instanceId, userId);
+
+    var processor = pageProcessor(
+      defaultDependencies(),
+      itemIds -> {
+        // Only return the valid item, not the missing one
+        assertEquals(Set.of(validItemId.toString(), missingItemId.toString()),
+          Set.copyOf(itemIds));
+        return completedFuture(succeeded(new MultipleRecords<>(
+          List.of(item(validItemId, instanceId)), 1)));
+      },
+      userIds -> completedFuture(succeeded(Map.of(user.getId(), user))),
+      emptyRequestQueueLookup(),
+      loan -> completedFuture(succeeded(renewableLoanPolicy(policyId, conditions))),
+      noOpRenewalCoordinator());
+
+    var result = processor.processPage(
+      page(missingItemLoan, validLoan), "trigger-user", "job-missingitem", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(1, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+    assertEquals(validLoanId.toString(),
+      result.value().successfulRenewalContexts().get(0).getLoan().getId());
+  }
+
+  @Test
+  void shouldReturnEmptySuccessWhenAllLoansHaveInvalidItems() {
+    var loanIdOne = randomUUID();
+    var loanIdTwo = randomUUID();
+    var userId = randomUUID();
+    var user = user(userId);
+
+    // Both loans have no item data
+    var loanOne = loanWithoutItem(loanIdOne, null, userId);
+    var loanTwo = loanWithoutItem(loanIdTwo, null, userId);
+
+    var processor = pageProcessor(
+      defaultDependencies(),
+      itemIds -> completedFuture(succeeded(MultipleRecords.empty())),
+      userIds -> completedFuture(succeeded(Map.of(user.getId(), user))),
+      emptyRequestQueueLookup(),
+      loan -> {
+        // Should never be called
+        throw new AssertionError("Policy resolver should not be called for invalid loans");
+      },
+      (context, errorHandler) -> {
+        // Should never be called
+        throw new AssertionError("Renewal coordinator should not be called for invalid loans");
+      });
+
+    var result = processor.processPage(
+      page(loanOne, loanTwo), "trigger-user", "job-allinvalid", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(0, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+  }
+
+  @Test
+  void shouldNotCallPolicyResolverForInvalidLoans() {
+    var validLoanId = randomUUID();
+    var invalidLoanIdOne = randomUUID();
+    var invalidLoanIdTwo = randomUUID();
+    var validItemId = randomUUID();
+    var instanceId = randomUUID();
+    var userId = randomUUID();
+    var policyId = randomUUID();
+    var conditions = new AppliedRuleConditions(false, false, false);
+    var user = user(userId);
+
+    var validLoan = loan(validLoanId, validItemId, instanceId, userId);
+    var invalidLoanOne = loanWithoutItem(invalidLoanIdOne, null, userId);
+    var invalidLoanTwo = loanWithoutItem(invalidLoanIdTwo, randomUUID(), userId);
+
+    var policyResolverCalls = new AtomicInteger();
+
+    var processor = pageProcessor(
+      defaultDependencies(),
+      itemIds -> completedFuture(succeeded(new MultipleRecords<>(
+        List.of(item(validItemId, instanceId)), 1))),
+      userIds -> completedFuture(succeeded(Map.of(user.getId(), user))),
+      emptyRequestQueueLookup(),
+      loan -> {
+        policyResolverCalls.incrementAndGet();
+        assertEquals(validLoanId.toString(), loan.getId());
+        return completedFuture(succeeded(renewableLoanPolicy(policyId, conditions)));
+      },
+      noOpRenewalCoordinator());
+
+    var result = processor.processPage(
+      page(invalidLoanOne, validLoan, invalidLoanTwo), "trigger-user", "job-mixed", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(1, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+    assertEquals(1, policyResolverCalls.get());
+  }
+
+  @Test
+  void shouldRenewLoanWithFixedPolicy() {
+    var loanId = randomUUID();
+    var itemId = randomUUID();
+    var instanceId = randomUUID();
+    var userId = randomUUID();
+    var policyId = randomUUID();
+    var scheduleId = randomUUID();
+    var conditions = new AppliedRuleConditions(false, false, false);
+    var user = user(userId);
+    var originalDueDate = ZonedDateTime.now().plusDays(5);
+    var renewDate = ZonedDateTime.now();
+    var renewalDueDate = ZonedDateTime.now(ZoneOffset.UTC).plusDays(30);
+
+    var loanToRenew = loan(loanId, itemId, instanceId, userId)
+      .changeDueDate(originalDueDate);
+
+    // Fixed policy with a schedule that covers today and sets due date 30 days out (UTC)
+    var todayStart = ZonedDateTime.now(ZoneOffset.UTC).withHour(0).withMinute(0).withSecond(0).withNano(0);
+    var todayEnd = ZonedDateTime.now(ZoneOffset.UTC).withHour(23).withMinute(59).withSecond(59).withNano(999999999);
+    var fixedSchedule = new FixedDueDateSchedulesBuilder()
+      .withId(scheduleId)
+      .withName("Fixed schedule")
+      .addSchedule(new FixedDueDateSchedule(todayStart, todayEnd, renewalDueDate))
+      .create();
+
+    var fixedPolicy = new LoanPolicy(new LoanPolicyBuilder()
+      .withId(policyId)
+      .fixed(scheduleId)
+      .withAutomaticRenewal(true)
+      .withFirstAutomaticRenewalAttemptDaysBeforeDueDate(365)
+      .create(),
+      FixedDueDateSchedules.from(fixedSchedule),
+      new NoFixedDueDateSchedules(),
+      conditions);
+
+    var processor = pageProcessor(
+      defaultDependencies(),
+      itemIds -> completedFuture(succeeded(new MultipleRecords<>(
+        List.of(item(itemId, instanceId)), 1))),
+      userIds -> completedFuture(succeeded(Map.of(user.getId(), user))),
+      emptyRequestQueueLookup(),
+      loan -> completedFuture(succeeded(fixedPolicy)),
+      regularRenewalCoordinator(renewDate));
+
+    var result = processor.processPage(
+      page(loanToRenew), "trigger-user", "job-fixed", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(1, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+    var renewedLoan = result.value().successfulRenewalContexts().get(0).getLoan();
+    assertEquals(loanId.toString(), renewedLoan.getId());
+    // Verify the due date comes from the fixed schedule
+    assertEquals(renewalDueDate.withNano(0), renewedLoan.getDueDate().withNano(0),
+      "Renewed due date should match the fixed schedule's due date");
+    // Renewal count should increment
+    assertEquals(1, renewedLoan.getRenewalCount());
   }
 
   @Test
