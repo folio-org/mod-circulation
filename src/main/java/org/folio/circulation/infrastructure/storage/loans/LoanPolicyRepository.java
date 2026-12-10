@@ -28,7 +28,6 @@ import org.folio.circulation.domain.policy.FixedDueDateSchedules;
 import org.folio.circulation.domain.policy.LoanPolicy;
 import org.folio.circulation.domain.policy.NoFixedDueDateSchedules;
 import org.folio.circulation.infrastructure.storage.CirculationPolicyRepository;
-import org.folio.circulation.resources.renewal.BulkRenewalCachedDependencies;
 import org.folio.circulation.rules.AppliedRuleConditions;
 import org.folio.circulation.rules.CirculationRuleMatch;
 import org.folio.circulation.rules.RulesExecutionParameters;
@@ -99,6 +98,14 @@ public class LoanPolicyRepository extends CirculationPolicyRepository<LoanPolicy
       .fetch(loanPolicyId);
   }
 
+  public CompletableFuture<Result<LoanPolicy>> getLoanPolicyWithSchedulesById(
+    String loanPolicyId) {
+
+    log.debug("getLoanPolicyWithSchedulesById:: parameters loanPolicyId: {}", loanPolicyId);
+    return getLoanPolicyById(loanPolicyId)
+      .thenComposeAsync(r -> r.after(this::lookupSchedules));
+  }
+
   public CompletableFuture<Result<MultipleRecords<Loan>>> findLoanPoliciesForLoans(MultipleRecords<Loan> multipleLoans) {
     log.debug("findLoanPoliciesForLoans:: parameters multipleLoans: {}",
       () -> multipleRecordsAsString(multipleLoans));
@@ -136,19 +143,6 @@ public class LoanPolicyRepository extends CirculationPolicyRepository<LoanPolicy
     log.debug("lookupPolicy:: parameters loan: {}", loan);
     return super.lookupPolicy(loan)
       .thenComposeAsync(r -> r.after(this::lookupSchedules));
-  }
-
-  public CompletableFuture<Result<CirculationRuleMatch>> lookupPolicyForBulkRenewal(Loan loan,
-    BulkRenewalCachedDependencies cachedDependencies) {
-
-    var item = loan.getItem();
-    var key = new BulkRenewalCachedDependencies.RuleLookupCacheKey(
-      item.getMaterialTypeId(),
-      item.getLoanTypeId(),
-      item.getEffectiveLocationId(),
-      loan.getUser().getPatronGroupId());
-
-    return cachedDependencies.getCirculationRuleMatch(key, () -> lookupPolicyId(loan));
   }
 
   private CompletableFuture<Result<LoanPolicy>> lookupSchedules(LoanPolicy loanPolicy) {
