@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import io.vertx.core.http.HttpServer;
 import org.folio.circulation.support.Clients;
 import org.folio.circulation.support.http.server.WebContext;
 import org.junit.jupiter.api.Test;
@@ -118,7 +119,7 @@ class AutomatedPatronBlocksRepositoryHttpTest {
     return vertx.createHttpServer()
       .requestHandler(router)
       .listen(0)
-      .map(server -> server.actualPort());
+      .map(HttpServer::actualPort);
   }
 
   private static AutomatedPatronBlocksRepository repository(Vertx vertx, int port) {

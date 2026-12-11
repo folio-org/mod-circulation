@@ -195,7 +195,7 @@ class AutomatedPatronBlocksRepositoryTest {
     verify(batchClient, times(2)).post(any(JsonObject.class));
     assertEquals(1001, results.size());
     assertTrue(results.get(lastUserId).succeeded());
-    assertEquals(1000L, results.values().stream().filter(r -> r.failed()).count());
+    assertEquals(1000L, results.values().stream().filter(Result::failed).count());
     assertTrue(results.get(userIds.get(0)).failed());
     verifyNoInteractions(singleClient);
   }
