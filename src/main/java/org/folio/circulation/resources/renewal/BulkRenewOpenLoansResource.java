@@ -19,16 +19,10 @@ import io.vertx.ext.web.RoutingContext;
 public class BulkRenewOpenLoansResource extends Resource {
   private static final Logger log = LogManager.getLogger(BulkRenewOpenLoansResource.class);
 
-  private static final BulkRenewalJobGuard DEFAULT_JOB_GUARD = new BulkRenewalJobGuard();
-
   private final BulkRenewOpenLoansService service;
 
   public BulkRenewOpenLoansResource(HttpClient client) {
-    this(client, DEFAULT_JOB_GUARD);
-  }
-
-  BulkRenewOpenLoansResource(HttpClient client, BulkRenewalJobGuard jobGuard) {
-    this(client, BulkRenewOpenLoansService.forHttpClient(jobGuard, client));
+    this(client, BulkRenewOpenLoansService.forHttpClient(client));
   }
 
   BulkRenewOpenLoansResource(HttpClient client, BulkRenewOpenLoansService service) {
@@ -40,6 +34,8 @@ public class BulkRenewOpenLoansResource extends Resource {
   public void register(Router router) {
     new RouteRegistration("/circulation/bulk-renew-open-loans", router)
       .create(this::bulkRenewOpenLoans);
+    new RouteRegistration("/circulation/automatic-bulk-renewal", router)
+      .create(this::bulkRenewOpenLoans);
   }
 
   private void bulkRenewOpenLoans(RoutingContext routingContext) {
@@ -50,12 +46,16 @@ public class BulkRenewOpenLoansResource extends Resource {
     BulkRenewalWebContext detachedContext = new BulkRenewalWebContext(
       context.getHeaders(), context.getVertxContext());
 
-    if (!service.trigger(detachedContext)) {
-      context.write(new BadRequestFailure("bulk renewal job already running"));
-      return;
-    }
-
-    context.write(NoContentResponse.noContent());
+    service.triggerAsync(detachedContext).thenAccept(result -> {
+      if (result.failed()) {
+        context.write(result.cause());
+      } else if (!Boolean.TRUE.equals(result.value()) && !routingContext.normalizedPath()
+          .equals("/circulation/automatic-bulk-renewal")) {
+        context.write(new BadRequestFailure("bulk renewal job active or outside renewal time window"));
+      } else {
+        context.write(NoContentResponse.noContent());
+      }
+    });
   }
 
   private String inboundHeadersAsString(RoutingContext routingContext) {

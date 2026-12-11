@@ -317,7 +317,14 @@
             "circulation.bulk-renew-open-loans.post"
           ],
           "modulePermissions": [
-            "circulation.renew-loan.all"
+            "circulation.renew-loan.all",
+            "circulation-storage.circulation-settings.collection.get",
+            "circulation-storage.circulation-settings.item.post",
+            "bulk-renewal-job-storage.bulk-renewal-jobs.collection.get",
+            "bulk-renewal-job-storage.bulk-renewal-jobs.item.get",
+            "bulk-renewal-job-storage.bulk-renewal-jobs.item.post",
+            "bulk-renewal-job-storage.bulk-renewal-jobs.item.put",
+            "locale.item.get"
           ],
           "permissionsDesired": [
             "circulation.override-patron-block.post",
@@ -1301,6 +1308,24 @@
             "cron": "1 0 * * *",
             "zone": "CET"
           }
+        },
+        {
+          "methods": [
+            "POST"
+          ],
+          "pathPattern": "/circulation/automatic-bulk-renewal",
+          "modulePermissions": [
+            "circulation.renew-loan.all",
+            "circulation-storage.circulation-settings.collection.get",
+            "circulation-storage.circulation-settings.item.post",
+            "bulk-renewal-job-storage.bulk-renewal-jobs.collection.get",
+            "bulk-renewal-job-storage.bulk-renewal-jobs.item.get",
+            "bulk-renewal-job-storage.bulk-renewal-jobs.item.post",
+            "bulk-renewal-job-storage.bulk-renewal-jobs.item.put",
+            "locale.item.get"
+          ],
+          "unit": "minute",
+          "delay": "5"
         }
       ]
     },
@@ -1482,6 +1507,10 @@
     },
     {
       "id": "locale",
+      "version": "1.0"
+    },
+    {
+      "id": "bulk-renewal-job-storage",
       "version": "1.0"
     }
   ],
