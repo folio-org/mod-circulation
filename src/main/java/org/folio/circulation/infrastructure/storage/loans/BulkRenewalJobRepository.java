@@ -28,7 +28,7 @@ public class BulkRenewalJobRepository {
 
   public CompletableFuture<Result<List<JsonObject>>> findActive() {
     return CqlQuery.exactMatchAny("status", List.of("RUNNING", "STOPPING"))
-      .after(query -> client.getMany(query, limit(2)))
+      .after(query -> client.getMany(query, limit(1)))
       .thenApply(result -> result.next(response -> MultipleRecords.from(response,
         JsonObject::copy, "bulkRenewalJobs").map(records -> List.copyOf(records.getRecords()))));
   }

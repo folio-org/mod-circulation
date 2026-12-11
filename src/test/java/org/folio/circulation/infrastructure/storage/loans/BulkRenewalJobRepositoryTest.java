@@ -7,17 +7,19 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
+
 import org.folio.circulation.infrastructure.storage.SettingsRepository;
 import org.folio.circulation.support.Clients;
 import org.folio.circulation.support.CollectionResourceClient;
 import org.folio.circulation.support.http.client.CqlQuery;
-import org.folio.circulation.support.http.client.PageLimit;
 import org.folio.circulation.support.http.client.Response;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,13 +43,13 @@ class BulkRenewalJobRepositoryTest {
   }
 
   @Test
-  void queriesBothActiveStatuses() {
+  void queriesBothActiveStatusesWithASingleResultLimit() {
     when(storage.getMany(any(), any())).thenReturn(completedFuture(succeeded(new Response(200,
       new JsonObject().put("bulkRenewalJobs", new JsonArray()).put("totalRecords", 0).encode(),
       "application/json"))));
     assertTrue(repository.findActive().join().value().isEmpty());
-    verify(storage).getMany(eq(CqlQuery.exactMatchAny("status", java.util.List.of("RUNNING", "STOPPING"))
-      .value()), any(PageLimit.class));
+    var activeQuery = CqlQuery.exactMatchAny("status", List.of("RUNNING", "STOPPING")).value();
+    verify(storage).getMany(eq(activeQuery), argThat(limit -> limit.getLimit() == 1));
   }
 
   @Test
