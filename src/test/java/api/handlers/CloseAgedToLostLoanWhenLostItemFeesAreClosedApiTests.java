@@ -113,6 +113,24 @@ class CloseAgedToLostLoanWhenLostItemFeesAreClosedApiTests extends CloseLostLoan
   }
 
   @Test
+  void shouldNotCloseLoanWhenOtherFeeIsClosedAndLostItemFeesHaveNotBeenBilledYet() {
+    feeFineTypeFixture.lostItemFee();
+    feeFineTypeFixture.lostItemProcessingFee();
+    feeFineTypeFixture.lostItemActualCostFee();
+    var result = ageToLostFixture.createAgedToLostLoan(
+      lostItemFeePoliciesFixture.ageToLostAfterOneMinutePolicy()
+        .withName("Age to lost policy")
+        .withSetCost(10.0));
+    item = result.getItem();
+    loan = result.getLoan();
+
+    feeFineAccountFixture.createManualFeeForLoan(loan, 10.00);
+    eventSubscribersFixture.publishLoanRelatedFeeFineClosedEvent(loan.getId());
+
+    assertThatLoanIsOpenAndLost();
+  }
+
+  @Test
   void shouldNotFailWhenAgedToLostLoanHasNonexistentItem() {
     createAgeToLostLoanWithSetCostPolicy();
     var item = itemsFixture.basedUponNod(ItemBuilder::withRandomBarcode);
