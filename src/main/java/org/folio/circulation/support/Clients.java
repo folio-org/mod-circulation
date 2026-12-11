@@ -69,6 +69,7 @@ public class Clients {
   private final CollectionResourceClient noticeTemplatesClient;
   private final CollectionResourceClient checkInStorageClient;
   private final CollectionResourceClient automatedPatronBlocksClient;
+  private final CollectionResourceClient automatedPatronBlocksBatchClient;
   private final CollectionResourceClient notesClient;
   private final CollectionResourceClient noteTypesClient;
   private final EventPublishingService eventPublishingService;
@@ -155,6 +156,7 @@ public class Clients {
       noticeTemplatesClient = createNoticeTemplatesClient(client, context);
       checkInStorageClient = createCheckInStorageClient(client, context);
       automatedPatronBlocksClient = createAutomatedPatronBlocksClient(client, context);
+      automatedPatronBlocksBatchClient = createAutomatedPatronBlocksBatchClient(client, context);
       notesClient = createNotesClient(client, context);
       noteTypesClient = createNoteTypesClient(client, context);
       eventPublishingService = createEventPublishingService(context);
@@ -394,6 +396,10 @@ public class Clients {
 
   public CollectionResourceClient automatedPatronBlocksClient() {
     return automatedPatronBlocksClient;
+  }
+
+  public CollectionResourceClient automatedPatronBlocksBatchClient() {
+    return automatedPatronBlocksBatchClient;
   }
 
   public CollectionResourceClient notesClient() {
@@ -888,6 +894,13 @@ public class Clients {
     throws MalformedURLException {
 
     return getCollectionResourceClient(client, context, "/automated-patron-blocks");
+  }
+
+  private static CollectionResourceClient createAutomatedPatronBlocksBatchClient(
+    OkapiHttpClient client, WebContext context)
+    throws MalformedURLException {
+
+    return getCollectionResourceClient(client, context, "/automated-patron-blocks/batch");
   }
 
   private CollectionResourceClient createNotesClient(
