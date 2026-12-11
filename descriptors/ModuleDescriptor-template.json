@@ -317,7 +317,8 @@
             "circulation.bulk-renew-open-loans.post"
           ],
           "modulePermissions": [
-            "circulation.renew-loan.all"
+            "circulation.renew-loan.all",
+            "patron-blocks.automated-patron-blocks.batch.post"
           ],
           "permissionsDesired": [
             "circulation.override-patron-block.post",
@@ -1426,7 +1427,7 @@
     },
     {
       "id": "automated-patron-blocks",
-      "version": "0.1"
+      "version": "0.2"
     },
     {
       "id": "notes",

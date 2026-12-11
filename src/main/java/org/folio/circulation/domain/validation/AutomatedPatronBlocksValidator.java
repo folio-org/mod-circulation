@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -45,7 +44,7 @@ public class AutomatedPatronBlocksValidator {
   public AutomatedPatronBlocksValidator(AutomatedPatronBlocksRepository automatedPatronBlocksRepository) {
     this(automatedPatronBlocksRepository, messages -> new ValidationErrorFailure(messages.stream()
       .map(message -> new ValidationError(message, new HashMap<>(), USER_IS_BLOCKED_AUTOMATICALLY))
-      .collect(Collectors.toList())));
+      .toList()));
   }
 
   public AutomatedPatronBlocksValidator(Clients clients) {
@@ -92,7 +91,7 @@ public class AutomatedPatronBlocksValidator {
         blockList -> actionIsBlockedForPatronErrorFunction.apply(
           blockList.stream()
             .map(AutomatedPatronBlock::getMessage)
-            .collect(Collectors.toList())
+            .toList()
         )))
       .thenApply(result -> result.map(v -> mapTo));
   }
@@ -110,7 +109,7 @@ public class AutomatedPatronBlocksValidator {
 
     return completedFuture(succeeded(automatedPatronBlocks.getBlocks().stream()
       .filter(actionPredicate)
-      .collect(Collectors.toList())))
+      .toList()))
       .exceptionally(throwable -> succeeded(new ArrayList<>()));
   }
 
