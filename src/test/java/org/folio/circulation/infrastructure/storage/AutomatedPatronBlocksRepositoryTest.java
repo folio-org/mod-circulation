@@ -27,6 +27,14 @@ import org.folio.circulation.support.CollectionResourceClient;
 import org.folio.circulation.support.ServerErrorFailure;
 import org.folio.circulation.support.http.client.Response;
 import org.folio.circulation.support.results.Result;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
+import org.apache.logging.log4j.core.layout.PatternLayout;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -43,6 +51,25 @@ class AutomatedPatronBlocksRepositoryTest {
   private final CollectionResourceClient singleClient = mock(CollectionResourceClient.class);
   private final CollectionResourceClient batchClient = mock(CollectionResourceClient.class);
   private final AutomatedPatronBlocksRepository repository = createRepository();
+
+  private LogCapture logCapture;
+  private org.apache.logging.log4j.core.Logger coreLogger;
+
+  @BeforeEach
+  void captureLogs() {
+    logCapture = new LogCapture();
+    logCapture.start();
+    coreLogger = (org.apache.logging.log4j.core.Logger) LogManager.getLogger(
+      AutomatedPatronBlocksRepository.class);
+    coreLogger.addAppender(logCapture);
+    coreLogger.setLevel(Level.INFO);
+  }
+
+  @AfterEach
+  void releaseLogs() {
+    coreLogger.removeAppender(logCapture);
+    logCapture.stop();
+  }
 
   @Test
   void shouldCorrelateResultsByUserIdAndNotByPosition() {
@@ -185,6 +212,37 @@ class AutomatedPatronBlocksRepositoryTest {
   }
 
   @Test
+  void shouldLogReasonWhenWholeBatchRequestFails() {
+    when(batchClient.post(any(JsonObject.class)))
+      .thenReturn(completedFuture(failed(new ServerErrorFailure("batch endpoint unavailable"))));
+
+    repository.findByUserIds(List.of(USER_A, USER_B)).join();
+
+    assertTrue(logCapture.hasMessageContaining("batch endpoint unavailable"));
+    assertTrue(logCapture.hasMessageContaining("2 patrons"));
+  }
+
+  @Test
+  void shouldLogStatusWhenBatchApiReturnsNonOkStatus() {
+    when(batchClient.post(any(JsonObject.class))).thenReturn(completedFuture(
+      succeeded(new Response(503, "unavailable", "text/plain"))));
+
+    repository.findByUserIds(List.of(USER_A)).join();
+
+    assertTrue(logCapture.hasMessageContaining("503"));
+  }
+
+  @Test
+  void shouldLogReasonWhenBatchRequestCompletesExceptionally() {
+    when(batchClient.post(any(JsonObject.class)))
+      .thenReturn(failedFuture(new IllegalStateException("connection reset")));
+
+    repository.findByUserIds(List.of(USER_A)).join();
+
+    assertTrue(logCapture.hasMessageContaining("connection reset"));
+  }
+
+  @Test
   void shouldFailPatronsWhenBatchRequestCompletesExceptionally() {
     when(batchClient.post(any(JsonObject.class)))
       .thenReturn(failedFuture(new IllegalStateException("connection reset")));
@@ -266,5 +324,23 @@ class AutomatedPatronBlocksRepositoryTest {
     List<String> ids = request.getJsonArray("userIds").getList();
 
     return ok(ids.stream().map(id -> success(id)).toArray(JsonObject[]::new));
+  }
+
+  private static final class LogCapture extends AbstractAppender {
+    private final List<String> messages = new ArrayList<>();
+
+    private LogCapture() {
+      super("AutomatedPatronBlocksRepositoryTestAppender", null,
+        PatternLayout.createDefaultLayout(), false, Property.EMPTY_ARRAY);
+    }
+
+    @Override
+    public void append(LogEvent event) {
+      messages.add(event.getMessage().getFormattedMessage());
+    }
+
+    private boolean hasMessageContaining(String fragment) {
+      return messages.stream().anyMatch(message -> message.contains(fragment));
+    }
   }
 }

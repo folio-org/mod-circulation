@@ -196,6 +196,9 @@ public class AutomatedPatronBlocksRepository {
   private static Map<String, Result<AutomatedPatronBlocks>> failAll(Collection<String> userIds,
     HttpFailure failure) {
 
+    log.warn("failAll:: batch request failed, {} patrons could not be evaluated: {}",
+      userIds.size(), failure);
+
     Map<String, Result<AutomatedPatronBlocks>> failures = new LinkedHashMap<>();
     userIds.forEach(userId -> failures.put(userId, Result.failed(failure)));
 
