@@ -6,6 +6,7 @@ import static org.folio.circulation.support.json.JsonPropertyFetcher.getBooleanP
 import static org.folio.circulation.support.json.JsonPropertyFetcher.getDateTimeProperty;
 import static org.folio.circulation.support.json.JsonPropertyFetcher.getObjectProperty;
 import static org.folio.circulation.support.json.JsonPropertyFetcher.getProperty;
+import static org.folio.circulation.support.json.JsonPropertyWriter.write;
 import static org.folio.circulation.support.results.Result.succeeded;
 import static org.folio.circulation.support.utils.DateFormatUtil.formatDateTime;
 
@@ -106,12 +107,15 @@ public class JsonScheduledNoticeMapper {
   }
 
   private static JsonObject mapConfigToJson(ScheduledNoticeConfig config) {
-    return new JsonObject()
+    JsonObject json = new JsonObject()
       .put(TIMING, config.getTiming().getRepresentation())
       .put(RECURRING_PERIOD,
         config.isRecurring() ? config.getRecurringPeriod().asJson() : null)
-      .put(TEMPLATE_ID, config.getTemplateId())
       .put(FORMAT, config.getFormat().getRepresentation())
       .put(SEND_IN_REAL_TIME, config.sendInRealTime());
+    if (config.getFormat() != NoticeFormat.NONE) {
+      write(json, TEMPLATE_ID, config.getTemplateId());
+    }
+    return json;
   }
 }

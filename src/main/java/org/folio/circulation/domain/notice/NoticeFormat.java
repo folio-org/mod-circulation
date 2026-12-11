@@ -7,8 +7,8 @@ public enum NoticeFormat {
   EMAIL("Email", "email", "text/html"),
   SMS("SMS", "sms", "text/plain"),
   PRINT("Print", "mail", "text/html"),
+  NONE("None", "", ""),
   UNKNOWN("Unknown", "", "");
-
 
   public static NoticeFormat from(String value) {
     return Arrays.stream(values())

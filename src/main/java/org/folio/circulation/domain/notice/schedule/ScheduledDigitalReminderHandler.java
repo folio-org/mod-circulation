@@ -13,6 +13,7 @@ import org.folio.circulation.domain.FeeFineOwner;
 import org.folio.circulation.domain.Item;
 import org.folio.circulation.domain.Loan;
 import org.folio.circulation.domain.LoanAction;
+import org.folio.circulation.domain.notice.NoticeFormat;
 import org.folio.circulation.domain.policy.RemindersPolicy;
 import org.folio.circulation.infrastructure.storage.CalendarRepository;
 import org.folio.circulation.infrastructure.storage.SettingsRepository;
@@ -130,12 +131,29 @@ public class ScheduledDigitalReminderHandler extends LoanScheduledNoticeHandler 
       .thenApply(r -> r.next(this::failWhenLoanIsIncomplete));
   }
 
+  private CompletableFuture<Result<ScheduledNoticeContext>> fetchTemplateUnlessNoticeFormatIsNone(ScheduledNoticeContext context) {
+    return isNoticeFormatNone(context) ? ofAsync(context) : fetchTemplate(context);
+  }
+
+  private static boolean isNoticeFormatNone(ScheduledNoticeContext context) {
+    return context.getNotice().getConfiguration().getFormat() == NoticeFormat.NONE;
+  }
+
+  @Override
+  protected CompletableFuture<Result<ScheduledNoticeContext>> sendNotice(ScheduledNoticeContext context) {
+    if (isNoticeFormatNone(context)) {
+      log.info("sendNotice:: notice {} has format None, skipping delivery", context.getNotice().getId());
+      return ofAsync(context);
+    }
+    return super.sendNotice(context);
+  }
+
   @Override
   protected CompletableFuture<Result<ScheduledNoticeContext>> fetchData(ScheduledNoticeContext context) {
     log.info("fetchData:: fetching data for digital reminder notice {}", context.getNotice().getId());
     return ofAsync(() -> context)
       .thenApply(r -> r.next(this::failWhenNoticeHasNoLoanId))
-      .thenCompose(r -> r.after(this::fetchTemplate))
+      .thenCompose(r -> r.after(this::fetchTemplateUnlessNoticeFormatIsNone))
       .thenCompose(r -> r.after(this::fetchLoan))
       .thenApply(r -> r.next(this::failWhenLoanHasNoNextReminderScheduled))
       .thenCompose(r -> r.after(this::instantiateReminderFeeAccount));

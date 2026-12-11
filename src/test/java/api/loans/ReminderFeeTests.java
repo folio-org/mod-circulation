@@ -248,6 +248,98 @@ class ReminderFeeTests extends APITests {
   }
 
   @Test
+  void willScheduleFirstReminderWithoutTemplateWhenNoticeFormatIsNone() {
+    useFallbackPolicies(
+      loanPolicyId,
+      requestPolicyId,
+      noticePolicyId,
+      overdueFinePoliciesFixture.remindersOneDayBetweenSomeWithoutNotice().getId(),
+      lostItemFeePolicyId);
+
+    checkOutFixture.checkOutByBarcode(
+      new CheckOutByBarcodeRequestBuilder()
+        .forItem(item)
+        .to(borrower)
+        .on(loanDate)
+        .at(servicePointsFixture.cd1()));
+
+    verifyScheduledReminder("None", null);
+  }
+
+  @Test
+  void willChargeReminderFeesWithoutSendingNoticesWhenNoticeFormatIsNone() {
+    useFallbackPolicies(
+      loanPolicyId,
+      requestPolicyId,
+      noticePolicyId,
+      overdueFinePoliciesFixture.remindersOneDayBetweenSomeWithoutNotice().getId(),
+      lostItemFeePolicyId);
+
+    final IndividualResource response = checkOutFixture.checkOutByBarcode(
+      new CheckOutByBarcodeRequestBuilder()
+        .forItem(item)
+        .to(borrower)
+        .on(loanDate)
+        .at(servicePointsFixture.cd1()));
+    final JsonObject loan = response.getJson();
+    ZonedDateTime dueDate = DateFormatUtil.parseDateTime(loan.getString("dueDate"));
+
+    waitAtMost(1, SECONDS).until(scheduledNoticesClient::getAll, hasSize(1));
+
+    // First reminder (None): fee is charged, no notice is sent
+    ZonedDateTime latestRunTime = dueDate.plusDays(2).truncatedTo(DAYS.toChronoUnit()).plusMinutes(1);
+    scheduledNoticeProcessingClient.runScheduledDigitalRemindersProcessing(latestRunTime);
+
+    verifyRemindersProcessed(1, 0);
+    assertThat(loansClient.getById(response.getId()).getJson().encode(),
+      hasJsonPath("reminders.lastFeeBilled.number", is(1)));
+
+    // Second reminder (Email) is scheduled with its template
+    verifyScheduledReminder("Email", overdueFinePoliciesFixture.SECOND_REMINDER_TEMPLATE_ID);
+
+    // Second reminder (Email): fee is charged, notice is sent
+    latestRunTime = latestRunTime.plusDays(1).truncatedTo(DAYS.toChronoUnit()).plusMinutes(1);
+    scheduledNoticeProcessingClient.runScheduledDigitalRemindersProcessing(latestRunTime);
+
+    verifyRemindersProcessed(2, 1);
+
+    // Third reminder (None) is scheduled without the previous template
+    verifyScheduledReminder("None", null);
+
+    // Third and last reminder (None): fee is charged, no notice is sent
+    latestRunTime = latestRunTime.plusDays(1).truncatedTo(DAYS.toChronoUnit()).plusMinutes(1);
+    scheduledNoticeProcessingClient.runScheduledDigitalRemindersProcessing(latestRunTime);
+
+    verifyNumberOfScheduledNotices(0);
+    verifyRemindersProcessed(3, 1);
+
+    JsonObject loanAfterReminders = loansClient.getById(response.getId()).getJson();
+    assertThat(loanAfterReminders.encode(),
+      hasJsonPath("reminders.lastFeeBilled.number", is(3)));
+    assertThat(loanAfterReminders.getString(ACTION), is(LoanAction.REMINDER_FEE.getValue()));
+  }
+
+  private void verifyRemindersProcessed(int numberOfChargedFees, int numberOfSentNotices) {
+    verifyNumberOfSentNotices(numberOfSentNotices);
+    verifyNumberOfPublishedEvents(NOTICE, numberOfSentNotices);
+    verifyNumberOfPublishedEvents(NOTICE_ERROR, 0);
+    waitAtMost(1, SECONDS).until(accountsClient::getAll, hasSize(numberOfChargedFees));
+    waitAtMost(1, SECONDS).until(feeFineActionsClient::getAll, hasSize(numberOfChargedFees));
+  }
+
+  private void verifyScheduledReminder(String format, UUID templateId) {
+    JsonObject noticeConfig = verifyNumberOfScheduledNotices(1).getFirst()
+      .getJsonObject("noticeConfig");
+
+    assertThat(noticeConfig.getString("format"), is(format));
+    if (templateId == null) {
+      assertThat(noticeConfig.containsKey("templateId"), is(false));
+    } else {
+      assertThat(noticeConfig.getString("templateId"), is(templateId.toString()));
+    }
+  }
+
+  @Test
   void willProcessRemindersAllDaysOpenNoRemindersOnClosed() {
 
     useFallbackPolicies(
