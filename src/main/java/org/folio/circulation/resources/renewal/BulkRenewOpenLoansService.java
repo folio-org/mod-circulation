@@ -310,6 +310,7 @@ public class BulkRenewOpenLoansService {
         cachedDependencies,
         RealRunnerFactories.itemFetcher(itemRepository),
         RealRunnerFactories.userFetcher(userRepository),
+        automatedPatronBlocksRepository::findByUserIds,
         requestQueueLookup,
         RealRunnerFactories.loanPolicyResolver(cachedDependencies, loanPolicyRepository),
         (renewalContext, errorHandler) -> renewLoan(clients, renewResource, renewalContext,

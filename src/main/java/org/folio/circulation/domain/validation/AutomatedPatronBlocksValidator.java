@@ -42,9 +42,14 @@ public class AutomatedPatronBlocksValidator {
   }
 
   public AutomatedPatronBlocksValidator(AutomatedPatronBlocksRepository automatedPatronBlocksRepository) {
-    this(automatedPatronBlocksRepository, messages -> new ValidationErrorFailure(messages.stream()
+    this(automatedPatronBlocksRepository,
+      AutomatedPatronBlocksValidator::automaticallyBlockedFailure);
+  }
+
+  public static ValidationErrorFailure automaticallyBlockedFailure(List<String> messages) {
+    return new ValidationErrorFailure(messages.stream()
       .map(message -> new ValidationError(message, new HashMap<>(), USER_IS_BLOCKED_AUTOMATICALLY))
-      .toList()));
+      .toList());
   }
 
   public AutomatedPatronBlocksValidator(Clients clients) {

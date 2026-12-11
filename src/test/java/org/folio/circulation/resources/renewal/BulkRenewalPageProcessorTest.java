@@ -22,17 +22,20 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.folio.circulation.domain.AutomatedPatronBlocks;
 import org.folio.circulation.domain.Item;
 import org.folio.circulation.domain.ItemStatus;
 import org.folio.circulation.domain.Loan;
@@ -51,6 +54,8 @@ import org.folio.circulation.rules.AppliedRuleConditions;
 import org.folio.circulation.resources.context.RenewalContext;
 import org.folio.circulation.resources.handlers.error.CirculationErrorHandler;
 import org.folio.circulation.resources.handlers.error.OverridingErrorHandler;
+import org.folio.circulation.support.ErrorCode;
+import org.folio.circulation.support.ServerErrorFailure;
 import org.folio.circulation.support.ValidationErrorFailure;
 import org.folio.circulation.support.http.OkapiPermissions;
 import org.folio.circulation.support.http.server.ValidationError;
@@ -64,6 +69,7 @@ import api.support.builders.TlrSettingsConfigurationBuilder;
 import api.support.builders.UserBuilder;
 import api.support.builders.FixedDueDateSchedulesBuilder;
 import api.support.builders.FixedDueDateSchedule;
+import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import org.folio.circulation.services.EventPublisher;
 
@@ -902,6 +908,207 @@ class BulkRenewalPageProcessorTest {
       failure.getErrors().stream().findFirst().orElseThrow().getMessage());
   }
 
+  @Test
+  void shouldFetchAutomatedPatronBlocksOncePerPageForDistinctPatrons() {
+    var patronA = randomUUID();
+    var patronB = randomUUID();
+    var loans = List.of(renewableLoan(patronA), renewableLoan(patronA), renewableLoan(patronB));
+    var fetchedIds = new CopyOnWriteArrayList<Collection<String>>();
+
+    var processor = processorForLoans(loans, userIds -> {
+      fetchedIds.add(List.copyOf(userIds));
+      return noPatronBlocks().apply(userIds);
+    }, new CopyOnWriteArrayList<>());
+
+    var result = processor.processPage(page(loans.toArray(Loan[]::new)),
+      "trigger-user", "job-blocks", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(1, fetchedIds.size());
+    assertEquals(Set.of(patronA.toString(), patronB.toString()), new HashSet<>(fetchedIds.get(0)));
+    assertEquals(2, fetchedIds.get(0).size());
+    assertEquals(3, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+  }
+
+  @Test
+  void shouldRefuseEveryLoanOfBlockedPatronWithExistingAutomatedBlockError() {
+    var blockedPatron = randomUUID();
+    var freePatron = randomUUID();
+    var blockedLoan1 = renewableLoan(blockedPatron);
+    var blockedLoan2 = renewableLoan(blockedPatron);
+    var freeLoan = renewableLoan(freePatron);
+
+    var processor = processorForLoans(List.of(blockedLoan1, blockedLoan2, freeLoan),
+      userIds -> completedFuture(Map.of(
+        blockedPatron.toString(), succeeded(patronBlocks(patronBlock(false, true,
+          "Patron has reached maximum allowed number of items charged out"))),
+        freePatron.toString(), succeeded(new AutomatedPatronBlocks()))),
+      new CopyOnWriteArrayList<>());
+
+    var result = processor.processPage(page(blockedLoan1, blockedLoan2, freeLoan),
+      "trigger-user", "job-blocked", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(List.of(freeLoan.getId()), result.value().successfulLoans().stream()
+      .map(Loan::getId).toList());
+    assertEquals(2, result.value().failedCount());
+
+    for (Loan blockedLoan : List.of(blockedLoan1, blockedLoan2)) {
+      var failure = (ValidationErrorFailure) result.value().failedRenewalsByLoanId()
+        .get(blockedLoan.getId());
+      var error = failure.getErrors().stream().findFirst().orElseThrow();
+
+      assertEquals("Patron has reached maximum allowed number of items charged out",
+        error.getMessage());
+      assertEquals(ErrorCode.USER_IS_BLOCKED_AUTOMATICALLY, error.getCode());
+    }
+  }
+
+  @Test
+  void shouldContinueRenewalWhenPatronBlockDoesNotRestrictRenewals() {
+    var patron = randomUUID();
+    var loan = renewableLoan(patron);
+
+    var processor = processorForLoans(List.of(loan),
+      userIds -> completedFuture(Map.of(patron.toString(), succeeded(patronBlocks(
+        patronBlock(true, false, "borrowing only"))))),
+      new CopyOnWriteArrayList<>());
+
+    var result = processor.processPage(page(loan), "trigger-user", "job-borrow-block", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(1, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+  }
+
+  @Test
+  void shouldSkipLoansOfPatronWhoseBlocksCouldNotBeEvaluatedAndContinueWithOthers() {
+    var failedPatron = randomUUID();
+    var okPatron = randomUUID();
+    var failedLoan = renewableLoan(failedPatron);
+    var okLoan = renewableLoan(okPatron);
+    var coordinatedLoanIds = new CopyOnWriteArrayList<String>();
+
+    var processor = processorForLoans(List.of(failedLoan, okLoan),
+      userIds -> completedFuture(Map.of(
+        failedPatron.toString(),
+        Result.<AutomatedPatronBlocks>failed(new ServerErrorFailure("evaluation failed")),
+        okPatron.toString(), succeeded(new AutomatedPatronBlocks()))),
+      coordinatedLoanIds);
+
+    var result = processor.processPage(page(failedLoan, okLoan),
+      "trigger-user", "job-eval-failure", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(List.of(okLoan.getId()), result.value().successfulLoans().stream()
+      .map(Loan::getId).toList());
+    assertTrue(result.value().failedRenewalsByLoanId().get(failedLoan.getId())
+      instanceof ServerErrorFailure);
+    assertEquals(List.of(okLoan.getId()), coordinatedLoanIds);
+  }
+
+  @Test
+  void shouldTreatPatronMissingFromBatchResultsAsEvaluationFailure() {
+    var patron = randomUUID();
+    var loan = renewableLoan(patron);
+    var coordinatedLoanIds = new CopyOnWriteArrayList<String>();
+
+    var processor = processorForLoans(List.of(loan),
+      userIds -> completedFuture(Map.of()), coordinatedLoanIds);
+
+    var result = processor.processPage(page(loan), "trigger-user", "job-missing", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(0, result.value().successfulCount());
+    assertTrue(result.value().failedRenewalsByLoanId().get(loan.getId())
+      instanceof ServerErrorFailure);
+    assertTrue(coordinatedLoanIds.isEmpty());
+  }
+
+  @Test
+  void shouldTreatAFailedFetcherFutureAsEvaluationFailureForEveryPatron() {
+    var patron = randomUUID();
+    var loan = renewableLoan(patron);
+
+    var processor = processorForLoans(List.of(loan),
+      userIds -> CompletableFuture.failedFuture(new IllegalStateException("boom")),
+      new CopyOnWriteArrayList<>());
+
+    var result = processor.processPage(page(loan), "trigger-user", "job-failed-future", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(0, result.value().successfulCount());
+    assertEquals(1, result.value().failedCount());
+  }
+
+  @Test
+  void shouldNotFetchAutomatedPatronBlocksWhenNoLoanIsEligible() {
+    var patron = randomUUID();
+    var loan = renewableLoan(patron);
+    var fetcherCalls = new AtomicInteger();
+
+    var processor = pageProcessor(
+      defaultDependencies(),
+      itemIds -> completedFuture(succeeded(new MultipleRecords<>(List.of(), 0))),
+      userIds -> completedFuture(succeeded(Map.of(patron.toString(), user(patron)))),
+      userIds -> {
+        fetcherCalls.incrementAndGet();
+        return noPatronBlocks().apply(userIds);
+      },
+      emptyRequestQueueLookup(),
+      ignoredLoan -> completedFuture(failed(new ServerErrorFailure("policy lookup failed"))),
+      noOpRenewalCoordinator());
+
+    var result = processor.processPage(page(loan), "trigger-user", "job-no-eligible", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(0, fetcherCalls.get());
+  }
+
+  private Loan renewableLoan(UUID userId) {
+    return loan(randomUUID(), randomUUID(), randomUUID(), userId)
+      .changeDueDate(ZonedDateTime.now().plusDays(5));
+  }
+
+  private AutomatedPatronBlocks patronBlocks(JsonObject... blocks) {
+    return AutomatedPatronBlocks.from(new JsonObject()
+      .put("automatedPatronBlocks", new JsonArray(List.of(blocks))));
+  }
+
+  private JsonObject patronBlock(boolean blockBorrowing, boolean blockRenewals, String message) {
+    return new JsonObject()
+      .put("patronBlockConditionId", randomUUID().toString())
+      .put("blockBorrowing", blockBorrowing)
+      .put("blockRenewals", blockRenewals)
+      .put("blockRequests", false)
+      .put("message", message);
+  }
+
+  private BulkRenewalPageProcessor processorForLoans(List<Loan> loans,
+    Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>>
+      automatedPatronBlocksFetcher,
+    List<String> coordinatedLoanIds) {
+
+    var conditions = new AppliedRuleConditions(false, false, false);
+    var policy = renewableLoanPolicy(randomUUID(), conditions);
+    var renewal = regularRenewalCoordinator(ZonedDateTime.now());
+    Map<String, User> usersById = new HashMap<>();
+    loans.forEach(loan -> usersById.put(loan.getUserId(), user(UUID.fromString(loan.getUserId()))));
+
+    return pageProcessor(
+      defaultDependencies(),
+      itemIds -> completedFuture(succeeded(new MultipleRecords<>(List.of(), 0))),
+      userIds -> completedFuture(succeeded(usersById)),
+      automatedPatronBlocksFetcher,
+      emptyRequestQueueLookup(),
+      loan -> completedFuture(succeeded(policy)),
+      (context, errorHandler) -> {
+        coordinatedLoanIds.add(context.getLoan().getId());
+        return renewal.apply(context, errorHandler);
+      });
+  }
+
   private Loan loan(UUID loanId, UUID itemId, UUID instanceId) {
     return loan(loanId, itemId, instanceId, null);
   }
@@ -1049,9 +1256,31 @@ class BulkRenewalPageProcessorTest {
     BiFunction<RenewalContext, CirculationErrorHandler,
       CompletableFuture<Result<RenewalContext>>> renewalCoordinator) {
 
+    return pageProcessor(dependencies, itemFetcher, userFetcher, noPatronBlocks(),
+      requestQueueLookup, loanPolicyResolver, renewalCoordinator);
+  }
+
+  private BulkRenewalPageProcessor pageProcessor(
+    BulkRenewalCachedDependencies dependencies,
+    Function<Collection<String>, CompletableFuture<Result<MultipleRecords<Item>>>> itemFetcher,
+    Function<Collection<String>, CompletableFuture<Result<Map<String, User>>>> userFetcher,
+    Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>>
+      automatedPatronBlocksFetcher,
+    BulkRenewalRequestQueueLookup requestQueueLookup,
+    Function<Loan, CompletableFuture<Result<LoanPolicy>>> loanPolicyResolver,
+    BiFunction<RenewalContext, CirculationErrorHandler,
+      CompletableFuture<Result<RenewalContext>>> renewalCoordinator) {
+
     return new BulkRenewalPageProcessor(dependencies, itemFetcher, userFetcher,
-      requestQueueLookup, loanPolicyResolver, renewalCoordinator,
+      automatedPatronBlocksFetcher, requestQueueLookup, loanPolicyResolver, renewalCoordinator,
       OkapiPermissions.empty(), new JsonObject(), noOpEventPublisher());
+  }
+
+  private Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>>
+    noPatronBlocks() {
+
+    return userIds -> completedFuture(userIds.stream().collect(Collectors.toMap(
+      Function.identity(), userId -> succeeded(new AutomatedPatronBlocks()))));
   }
 
   private static EventPublisher noOpEventPublisher() {
