@@ -84,6 +84,25 @@ import io.vertx.junit5.VertxTestContext;
 
 @ExtendWith(VertxExtension.class)
 class BulkRenewOpenLoansServiceTest {
+  @Test
+  void gracefulStopDoesNotFetchAnotherPage() {
+    @SuppressWarnings("unchecked")
+    GetManyRecordsRepository<Loan> repository = mock(GetManyRecordsRepository.class);
+    var control = mock(BulkRenewalJobControl.class);
+    when(control.canDispatch()).thenReturn(Result.ofAsync(true), Result.ofAsync(false));
+    List<Loan> loans = java.util.stream.IntStream.range(0, 500)
+      .mapToObj(i -> Loan.from(new JsonObject())).toList();
+    when(repository.getMany(any(), any(), any())).thenReturn(Result.ofAsync(
+      new MultipleRecords<>(loans, 1000)));
+    var components = new BulkRenewOpenLoansService.RealJobComponents(repository,
+      exactMatch("status.name", "Open"),
+      (records, user, id, page) -> Result.ofAsync(new BulkRenewalPageContext(
+        List.of(), Map.of(), null, user, List.of(), Map.of())),
+      page -> Result.emptyAsync(), new BulkRenewalWebContext(Map.of()), control);
+    assertTrue(components.run("job").join().succeeded());
+    verify(repository).getMany(any(), any(), any());
+  }
+
   private TestAppender appender;
   private org.apache.logging.log4j.core.Logger coreLogger;
 

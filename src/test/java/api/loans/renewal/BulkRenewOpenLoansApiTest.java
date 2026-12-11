@@ -120,7 +120,7 @@ class BulkRenewOpenLoansApiTest {
             .send()
             .onComplete(testContext.succeeding(secondResponse -> testContext.verify(() -> {
               assertEquals(400, secondResponse.statusCode());
-              assertEquals("bulk renewal job already running", secondResponse.bodyAsString());
+              assertEquals("bulk renewal job active or outside renewal time window", secondResponse.bodyAsString());
               assertEquals(1, launchCount.get());
 
               runningJob.complete(succeeded(null));

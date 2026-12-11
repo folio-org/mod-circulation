@@ -25,6 +25,7 @@ public class Clients {
   private final CollectionResourceClient usersStorageClient;
   private final CollectionResourceClient addressTypesStorageClient;
   private final CollectionResourceClient loansStorageClient;
+  private final CollectionResourceClient bulkRenewalJobStorageClient;
   private final CollectionResourceClient loansHistoryStorageClient;
   private final CollectionResourceClient locationsStorageClient;
   private final CollectionResourceClient institutionsStorageClient;
@@ -108,6 +109,8 @@ public class Clients {
       usersStorageClient = createUsersStorageClient(client, context);
       addressTypesStorageClient = createAddressTypesStorageClient(client, context);
       loansStorageClient = createLoansStorageClient(client, context);
+      bulkRenewalJobStorageClient = getCollectionResourceClient(client, context,
+        "/bulk-renewal-job-storage/bulk-renewal-jobs");
       loansHistoryStorageClient = createLoansHistoryStorageClient(client, context);
       overdueFinesPoliciesPoliciesStorageClient = createOverdueFinesPoliciesStorageClient(client, context);
       lostItemPoliciesStorageClient = createLostItemPoliciesStorageClient(client, context);
@@ -178,6 +181,10 @@ public class Clients {
     catch(MalformedURLException e) {
       throw new InvalidOkapiLocationException(context.getOkapiLocation(), e);
     }
+  }
+
+  public CollectionResourceClient bulkRenewalJobStorageClient() {
+    return bulkRenewalJobStorageClient;
   }
 
   public CollectionResourceClient requestsStorage() {

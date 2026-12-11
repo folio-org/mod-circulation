@@ -106,7 +106,8 @@ class BulkRenewOpenLoansResourceTest {
     Router router = Router.router(vertx);
     HttpClient client = vertx.createHttpClient();
 
-    new BulkRenewOpenLoansResource(client).register(router);
+    new BulkRenewOpenLoansResource(client,
+      new AcceptingService(new BulkRenewalJobGuard())).register(router);
 
     vertx.createHttpServer()
       .requestHandler(router)
@@ -142,7 +143,7 @@ class BulkRenewOpenLoansResourceTest {
           .send()
           .onComplete(testContext.succeeding(response -> {
             assertEquals(400, response.statusCode());
-            assertEquals("bulk renewal job already running", response.bodyAsString());
+            assertEquals("bulk renewal job active or outside renewal time window", response.bodyAsString());
 
             server.close()
               .onComplete(testContext.succeeding(v -> testContext.completeNow()));
