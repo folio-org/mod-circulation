@@ -2,7 +2,9 @@ package org.folio.circulation.resources.renewal;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static java.util.stream.Collectors.joining;
+import static java.util.stream.Collectors.toCollection;
 import static java.util.stream.Collectors.toMap;
+import static org.folio.circulation.resources.handlers.error.CirculationErrorType.USER_IS_BLOCKED_AUTOMATICALLY;
 import static org.folio.circulation.resources.handlers.error.CirculationErrorType.USER_IS_INACTIVE;
 import static org.folio.circulation.support.results.CommonFailures.failedDueToServerError;
 import static org.folio.circulation.support.results.Result.succeeded;
@@ -12,15 +14,19 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.folio.circulation.domain.AutomatedPatronBlock;
+import org.folio.circulation.domain.AutomatedPatronBlocks;
 import org.folio.circulation.domain.Item;
 import org.folio.circulation.domain.Loan;
 import org.folio.circulation.domain.MultipleRecords;
@@ -28,6 +34,7 @@ import org.folio.circulation.domain.RequestQueue;
 import org.folio.circulation.domain.User;
 import org.folio.circulation.domain.configuration.TlrSettingsConfiguration;
 import org.folio.circulation.domain.policy.LoanPolicy;
+import org.folio.circulation.domain.validation.AutomatedPatronBlocksValidator;
 import org.folio.circulation.resources.context.RenewalContext;
 import org.folio.circulation.resources.handlers.error.CirculationErrorHandler;
 import org.folio.circulation.resources.handlers.error.OverridingErrorHandler;
@@ -45,6 +52,8 @@ public class BulkRenewalPageProcessor {
   private static final int DEFAULT_ID_CHUNK_SIZE = BulkRenewalChunkedFetchSupport.ITEM_ID_CHUNK_SIZE;
 
   private final PageDataSources dataSources;
+  private final Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>>
+    automatedPatronBlocksFetcher;
   private final BiFunction<RenewalContext, CirculationErrorHandler,
     CompletableFuture<Result<RenewalContext>>> renewalCoordinator;
   private final OkapiPermissions okapiPermissions;
@@ -54,23 +63,26 @@ public class BulkRenewalPageProcessor {
   private final BulkRenewOpenLoansService.PageCompletionHandler completion;
 
   BulkRenewalPageProcessor(PageDataSources dataSources,
+    Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>> automatedPatronBlocksFetcher,
     BiFunction<RenewalContext, CirculationErrorHandler,
       CompletableFuture<Result<RenewalContext>>> renewalCoordinator,
     OkapiPermissions okapiPermissions,
     JsonObject renewalRequest,
     EventPublisher eventPublisher) {
 
-    this(dataSources, renewalCoordinator, okapiPermissions, renewalRequest, eventPublisher,
+    this(dataSources, automatedPatronBlocksFetcher, renewalCoordinator, okapiPermissions, renewalRequest, eventPublisher,
       null, null);
   }
 
   BulkRenewalPageProcessor(PageDataSources dataSources,
+    Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>> automatedPatronBlocksFetcher,
     BiFunction<RenewalContext, CirculationErrorHandler,
       CompletableFuture<Result<RenewalContext>>> renewalCoordinator,
     OkapiPermissions okapiPermissions, JsonObject renewalRequest, EventPublisher eventPublisher,
     BulkRenewalJobControl control, BulkRenewOpenLoansService.PageCompletionHandler completion) {
 
     this.dataSources = dataSources;
+    this.automatedPatronBlocksFetcher = automatedPatronBlocksFetcher;
     this.renewalCoordinator = renewalCoordinator;
     this.okapiPermissions = okapiPermissions == null ? OkapiPermissions.empty() : okapiPermissions;
     this.renewalRequest = renewalRequest == null ? new JsonObject() : renewalRequest.copy();
@@ -188,9 +200,18 @@ public class BulkRenewalPageProcessor {
   private CompletableFuture<Result<BulkRenewalPageContext>> renewPage(
     FilteredPage filteredPage, String triggeringUserId, String jobId, int pageNumber) {
 
+    return fetchAutomatedPatronBlocks(filteredPage.loans())
+      .thenCompose(blocksByUserId -> renewPage(filteredPage, blocksByUserId, triggeringUserId));
+  }
+
+  private CompletableFuture<Result<BulkRenewalPageContext>> renewPage(
+    FilteredPage filteredPage, Map<String, Result<AutomatedPatronBlocks>> blocksByUserId,
+    String triggeringUserId) {
+
     if (control != null) {
-      return renewControlledPage(filteredPage, triggeringUserId);
+      return renewControlledPage(filteredPage, blocksByUserId, triggeringUserId);
     }
+
     final List<RenewalContext> successfulRenewalContexts = new ArrayList<>();
     // Pre-populate with hold/recall failures recorded during eligibility filtering
     final Map<String, HttpFailure> failedRenewalsByLoanId =
@@ -199,7 +220,7 @@ public class BulkRenewalPageProcessor {
     CompletableFuture<Void> processing = completedFuture(null);
 
     for (Loan loan : filteredPage.loans()) {
-      processing = processing.thenCompose(unused -> renewLoan(filteredPage, loan, triggeringUserId)
+      processing = processing.thenCompose(unused -> renewLoan(filteredPage, loan, triggeringUserId, blocksByUserId)
         .handle((result, error) -> {
           if (error != null) {
             failedRenewalsByLoanId.put(loan.getId(), failedDueToServerError(error).cause());
@@ -221,8 +242,28 @@ public class BulkRenewalPageProcessor {
       triggeringUserId, successfulRenewalContexts, failedRenewalsByLoanId)));
   }
 
+  private CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>> fetchAutomatedPatronBlocks(List<Loan> loans) {
+    final Set<String> userIds = loans.stream()
+      .map(Loan::getUserId)
+      .filter(Objects::nonNull)
+      .collect(toCollection(LinkedHashSet::new));
+
+    if (userIds.isEmpty()) {
+      log.info("fetchAutomatedPatronBlocks:: no patrons to check, skipping batch lookup");
+      return completedFuture(Map.of());
+    }
+
+    return automatedPatronBlocksFetcher.apply(userIds)
+      .exceptionally(error -> {
+        final Map<String, Result<AutomatedPatronBlocks>> failures = new LinkedHashMap<>();
+        userIds.forEach(userId -> failures.put(userId, failedDueToServerError(error)));
+        return failures;
+      });
+  }
+
   private CompletableFuture<Result<BulkRenewalPageContext>> renewControlledPage(
-    FilteredPage page, String triggeringUserId) {
+    FilteredPage page, Map<String, Result<AutomatedPatronBlocks>> blocksByUserId,
+    String triggeringUserId) {
 
     CompletableFuture<Result<Void>> processing = control.addEligible(page.loans().size());
     for (Loan loan : page.loans()) {
@@ -231,7 +272,7 @@ public class BulkRenewalPageProcessor {
           if (!Boolean.TRUE.equals(allowed)) {
             return Result.emptyAsync();
           }
-          return renewLoan(page, loan, triggeringUserId)
+          return renewLoan(page, loan, triggeringUserId, blocksByUserId)
             .exceptionally(CommonFailures::failedDueToServerError)
             .thenCompose(renewed -> {
               if (renewed.failed()) {
@@ -253,7 +294,16 @@ public class BulkRenewalPageProcessor {
   }
 
   private CompletableFuture<Result<RenewalContext>> renewLoan(FilteredPage filteredPage,
-    Loan loan, String triggeringUserId) {
+    Loan loan, String triggeringUserId,
+    Map<String, Result<AutomatedPatronBlocks>> blocksByUserId) {
+
+    final Result<AutomatedPatronBlocks> patronBlocks = patronBlocksFor(loan, blocksByUserId);
+
+    if (patronBlocks.failed()) {
+      log.warn("renewLoan:: loanId={} skipped, automated patron blocks were not evaluated",
+        loan.getId());
+      return completedFuture(Result.<RenewalContext>failed(patronBlocks.cause()));
+    }
 
     CirculationErrorHandler errorHandler = new OverridingErrorHandler(okapiPermissions);
     RenewalContext renewalContext = createRenewalContext(filteredPage, loan,
@@ -265,8 +315,44 @@ public class BulkRenewalPageProcessor {
 
     return RenewalPreRenewalValidator.refuseWhenPatronIsInactive(succeeded(renewalContext),
         errorHandler, USER_IS_INACTIVE)
+      .thenApply(result -> result.next(context ->
+        refuseWhenRenewalIsBlockedByAutomatedPatronBlock(context, patronBlocks.value(),
+          errorHandler)))
       .thenCompose(result -> renewAfterPreRenewalValidation(result, errorHandler, resolvedPolicy))
       .exceptionally(CommonFailures::failedDueToServerError);
+  }
+
+  private static Result<AutomatedPatronBlocks> patronBlocksFor(Loan loan,
+    Map<String, Result<AutomatedPatronBlocks>> blocksByUserId) {
+
+    if (loan.getUserId() == null) {
+      return succeeded(new AutomatedPatronBlocks());
+    }
+
+    final Result<AutomatedPatronBlocks> patronBlocks = blocksByUserId.get(loan.getUserId());
+
+    return patronBlocks != null
+      ? patronBlocks
+      : failedDueToServerError("Automated patron blocks were not evaluated for user "
+        + loan.getUserId());
+  }
+
+  private static Result<RenewalContext> refuseWhenRenewalIsBlockedByAutomatedPatronBlock(
+    RenewalContext context, AutomatedPatronBlocks patronBlocks,
+    CirculationErrorHandler errorHandler) {
+
+    final List<String> messages = patronBlocks.getBlocks().stream()
+      .filter(AutomatedPatronBlock::isBlockRenewal)
+      .map(AutomatedPatronBlock::getMessage)
+      .toList();
+
+    if (messages.isEmpty()) {
+      return succeeded(context);
+    }
+
+    return errorHandler.handleValidationError(
+      AutomatedPatronBlocksValidator.automaticallyBlockedFailure(messages),
+      USER_IS_BLOCKED_AUTOMATICALLY, context);
   }
 
   private CompletableFuture<Result<RenewalContext>> renewAfterPreRenewalValidation(

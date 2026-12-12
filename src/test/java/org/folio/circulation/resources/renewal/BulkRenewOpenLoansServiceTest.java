@@ -33,7 +33,6 @@ import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
 import org.apache.logging.log4j.core.layout.PatternLayout;
-import org.folio.circulation.domain.AutomatedPatronBlocks;
 import org.folio.circulation.domain.Item;
 import org.folio.circulation.domain.Loan;
 import org.folio.circulation.domain.MultipleRecords;
@@ -42,7 +41,6 @@ import org.folio.circulation.domain.User;
 import org.folio.circulation.domain.configuration.TlrSettingsConfiguration;
 import org.folio.circulation.domain.policy.LoanPolicy;
 import org.folio.circulation.domain.policy.OverdueFinePolicy;
-import org.folio.circulation.infrastructure.storage.AutomatedPatronBlocksRepository;
 import org.folio.circulation.StoreLoanAndItem;
 import org.folio.circulation.infrastructure.storage.inventory.ItemRepository;
 import org.folio.circulation.infrastructure.storage.loans.LoanPolicyRepository;
@@ -52,7 +50,6 @@ import org.folio.circulation.infrastructure.storage.requests.RequestRepository;
 import org.folio.circulation.infrastructure.storage.users.UserRepository;
 import org.folio.circulation.resources.context.RenewalContext;
 import org.folio.circulation.resources.handlers.error.CirculationErrorHandler;
-import org.folio.circulation.resources.handlers.error.CirculationErrorType;
 import org.folio.circulation.resources.handlers.error.OverridingErrorHandler;
 import org.folio.circulation.services.EventPublishingService;
 import org.folio.circulation.support.Clients;
@@ -75,7 +72,6 @@ import api.support.builders.OverdueFinePolicyWithReminderFeesBuilder;
 import io.vertx.core.Context;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpClient;
-import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.client.WebClient;
@@ -414,14 +410,14 @@ class BulkRenewOpenLoansServiceTest {
 
   @Test
   @SuppressWarnings("unchecked")
-  void shouldEnforceAutomatedPatronBlockValidationForBulkRenewal() throws Exception {
+  void shouldOnlyValidateManualPatronBlocksInBulkRunnerAndNeverLookUpAutomatedBlocks()
+    throws Exception {
+
     var clients = mock(Clients.class);
     var userManualBlocksClient = mock(CollectionResourceClient.class);
-    var automatedPatronBlocksRepository = mock(AutomatedPatronBlocksRepository.class);
-    var userId = randomUUID();
     var loan = new LoanBuilder()
       .withId(randomUUID())
-      .withUserId(userId)
+      .withUserId(randomUUID())
       .withItemId(randomUUID())
       .asDomainObject();
     var context = RenewalContext.create(loan, new JsonObject(), "trigger-user")
@@ -430,9 +426,6 @@ class BulkRenewOpenLoansServiceTest {
     when(clients.userManualBlocksStorageClient()).thenReturn(userManualBlocksClient);
     when(userManualBlocksClient.getMany(any(CqlQuery.class), any(PageLimit.class)))
       .thenReturn(completedFuture(succeeded(emptyResponse("manualblocks"))));
-    // Patron has an active automated block on renewals
-    when(automatedPatronBlocksRepository.findByUserId(userId.toString()))
-      .thenReturn(completedFuture(succeeded(new AutomatedPatronBlocks())));
 
     var runnerClass = Class.forName(
       "org.folio.circulation.resources.renewal.BulkRenewOpenLoansService$RealBackgroundJobRunner");
@@ -443,73 +436,17 @@ class BulkRenewOpenLoansServiceTest {
       new BulkRenewalWebContext(Map.of(), mock(Context.class)));
     var applyPatronBlockValidations = runnerClass.getDeclaredMethod(
       "applyPatronBlockValidations", Clients.class, OkapiPermissions.class,
-      AutomatedPatronBlocksRepository.class, RenewalContext.class,
-      CirculationErrorHandler.class);
-    applyPatronBlockValidations.setAccessible(true);
-
-    var validation =
-      (CompletableFuture<Result<RenewalContext>>) applyPatronBlockValidations.invoke(runner,
-        clients, OkapiPermissions.empty(), automatedPatronBlocksRepository, context,
-        new OverridingErrorHandler(null));
-
-    assertTrue(validation.join().succeeded());
-    verify(userManualBlocksClient).getMany(any(CqlQuery.class), any(PageLimit.class));
-    // Automated patron block lookup IS now called (no longer skipped)
-    verify(automatedPatronBlocksRepository).findByUserId(userId.toString());
-  }
-
-  @Test
-  @SuppressWarnings("unchecked")
-  void shouldFailRenewalWhenPatronHasAutomatedRenewalBlock() throws Exception {
-    var clients = mock(Clients.class);
-    var userManualBlocksClient = mock(CollectionResourceClient.class);
-    var automatedPatronBlocksRepository = mock(AutomatedPatronBlocksRepository.class);
-    var userId = randomUUID();
-    var loan = new LoanBuilder()
-        .withId(randomUUID())
-        .withUserId(userId)
-        .withItemId(randomUUID())
-        .asDomainObject();
-    var context = RenewalContext.create(loan, new JsonObject(), "trigger-user")
-      .withRequestQueue(new RequestQueue(List.of()));
-
-    // No manual blocks
-    when(clients.userManualBlocksStorageClient()).thenReturn(userManualBlocksClient);
-    when(userManualBlocksClient.getMany(any(CqlQuery.class), any(PageLimit.class)))
-      .thenReturn(completedFuture(succeeded(emptyResponse("manualblocks"))));
-    // Patron has an active automated block with blockRenewals=true
-    var blockJson = new JsonObject()
-      .put("blockRenewals", true)
-      .put("message", "Patron has reached max items charged out");
-    var blocksResponse = new JsonObject()
-      .put("automatedPatronBlocks", new JsonArray().add(blockJson))
-      .put("totalRecords", 1);
-    when(automatedPatronBlocksRepository.findByUserId(userId.toString()))
-      .thenReturn(completedFuture(succeeded(AutomatedPatronBlocks.from(blocksResponse))));
-
-    var runnerClass = Class.forName(
-      "org.folio.circulation.resources.renewal.BulkRenewOpenLoansService$RealBackgroundJobRunner");
-    var constructor = runnerClass.getDeclaredConstructor(HttpClient.class,
-      BulkRenewalWebContext.class);
-    constructor.setAccessible(true);
-    var runner = constructor.newInstance(mock(HttpClient.class),
-      new BulkRenewalWebContext(Map.of(),
-        mock(Context.class)));
-    var applyPatronBlockValidations = runnerClass.getDeclaredMethod(
-      "applyPatronBlockValidations", Clients.class, OkapiPermissions.class,
-      AutomatedPatronBlocksRepository.class, RenewalContext.class,
-      CirculationErrorHandler.class);
+      RenewalContext.class, CirculationErrorHandler.class);
     applyPatronBlockValidations.setAccessible(true);
 
     var errorHandler = new OverridingErrorHandler(null);
-    var validation = (CompletableFuture<Result<RenewalContext>>) applyPatronBlockValidations.invoke(
-      runner, clients, OkapiPermissions.empty(),
-      automatedPatronBlocksRepository, context, errorHandler);
-    validation.join();
+    var validation = (CompletableFuture<Result<RenewalContext>>) applyPatronBlockValidations
+      .invoke(runner, clients, OkapiPermissions.empty(), context, errorHandler);
 
-    // The error handler captures the block; the result is succeeded but errorHandler has the error
-    assertTrue(errorHandler.hasAny(CirculationErrorType.USER_IS_BLOCKED_AUTOMATICALLY));
-    verify(automatedPatronBlocksRepository).findByUserId(userId.toString());
+    assertTrue(validation.join().succeeded());
+    verify(userManualBlocksClient).getMany(any(CqlQuery.class), any(PageLimit.class));
+    verify(clients, never()).automatedPatronBlocksClient();
+    verify(clients, never()).automatedPatronBlocksBatchClient();
   }
 
   @Test

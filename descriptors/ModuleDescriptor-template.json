@@ -324,7 +324,8 @@
             "bulk-renewal-job-storage.bulk-renewal-jobs.item.get",
             "bulk-renewal-job-storage.bulk-renewal-jobs.item.post",
             "bulk-renewal-job-storage.bulk-renewal-jobs.item.put",
-            "locale.item.get"
+            "locale.item.get",
+            "patron-blocks.automated-patron-blocks.batch.post"
           ],
           "permissionsDesired": [
             "circulation.override-patron-block.post",
@@ -1451,7 +1452,7 @@
     },
     {
       "id": "automated-patron-blocks",
-      "version": "0.1"
+      "version": "0.2"
     },
     {
       "id": "notes",
