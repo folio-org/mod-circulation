@@ -5,6 +5,7 @@ import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.folio.circulation.domain.policy.Period.days;
 import static org.folio.circulation.resources.handlers.error.CirculationErrorType.USER_IS_BLOCKED_MANUALLY;
 import static org.folio.circulation.resources.renewal.BulkRenewalChunkedFetchSupport.ITEM_ID_CHUNK_SIZE;
+import static org.folio.circulation.support.results.CommonFailures.failedDueToServerError;
 import static org.folio.circulation.support.ValidationErrorFailure.singleValidationError;
 import static org.folio.circulation.support.results.Result.failed;
 import static org.folio.circulation.support.results.Result.succeeded;
@@ -15,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.ZoneId;
@@ -700,7 +702,7 @@ class BulkRenewalPageProcessorTest {
     assertTrue(result.succeeded());
     assertEquals(1, result.value().successfulCount());
     assertEquals(0, result.value().failedCount());
-    assertEquals(validLoanId.toString(), 
+    assertEquals(validLoanId.toString(),
       result.value().successfulRenewalContexts().get(0).getLoan().getId());
   }
 
@@ -724,7 +726,7 @@ class BulkRenewalPageProcessorTest {
       defaultDependencies(),
       itemIds -> {
         // Only return the valid item, not the missing one
-        assertEquals(Set.of(validItemId.toString(), missingItemId.toString()), 
+        assertEquals(Set.of(validItemId.toString(), missingItemId.toString()),
           Set.copyOf(itemIds));
         return completedFuture(succeeded(new MultipleRecords<>(
           List.of(item(validItemId, instanceId)), 1)));
@@ -1087,8 +1089,7 @@ class BulkRenewalPageProcessorTest {
 
   private BulkRenewalPageProcessor processorForLoans(List<Loan> loans,
     Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>>
-      automatedPatronBlocksFetcher,
-    List<String> coordinatedLoanIds) {
+      automatedPatronBlocksFetcher, List<String> coordinatedLoanIds) {
 
     var conditions = new AppliedRuleConditions(false, false, false);
     var policy = renewableLoanPolicy(randomUUID(), conditions);
@@ -1235,6 +1236,68 @@ class BulkRenewalPageProcessorTest {
     return new MultipleRecords<>(List.of(loans), loans.length);
   }
 
+  @Test
+  void stopsBeforeNextLoanButCompletesTheDispatchedRenewal() {
+    var control = mock(BulkRenewalJobControl.class);
+    when(control.addEligible(2)).thenReturn(Result.emptyAsync());
+    when(control.canDispatch()).thenReturn(Result.ofAsync(true), Result.ofAsync(false));
+    when(control.recordRenewal(true)).thenReturn(Result.emptyAsync());
+    var inFlight = new CompletableFuture<Result<RenewalContext>>();
+    var stored = new AtomicInteger();
+    var dispatched = new AtomicInteger();
+    var processor = controlledProcessor(control, (context, errorHandler) -> {
+      dispatched.incrementAndGet();
+      return inFlight.thenApply(ignored -> succeeded(context));
+    }, page -> {
+      stored.incrementAndGet();
+      return Result.emptyAsync();
+    });
+    var result = processor.processPage(controlledLoans(), "user", "job", 1);
+    assertEquals(1, dispatched.get());
+    assertTrue(!result.isDone());
+    inFlight.complete(succeeded(null));
+    assertTrue(result.join().succeeded());
+    assertEquals(1, dispatched.get());
+    assertEquals(1, stored.get());
+    verify(control).recordRenewal(true);
+  }
+
+  @Test
+  void failedProgressWritePreventsNextLoanDispatch() {
+    var control = mock(BulkRenewalJobControl.class);
+    when(control.addEligible(2)).thenReturn(Result.emptyAsync());
+    when(control.canDispatch()).thenReturn(Result.ofAsync(true));
+    when(control.recordRenewal(true)).thenReturn(completedFuture(failedDueToServerError("job write failed")));
+    var dispatched = new AtomicInteger();
+    var processor = controlledProcessor(control, (context, errorHandler) -> {
+      dispatched.incrementAndGet();
+      return Result.ofAsync(context);
+    }, page -> Result.emptyAsync());
+    assertTrue(processor.processPage(controlledLoans(), "user", "job", 1).join().failed());
+    assertEquals(1, dispatched.get());
+  }
+
+  private MultipleRecords<Loan> controlledLoans() {
+    return page(loan(randomUUID(), randomUUID(), randomUUID(), randomUUID()),
+      loan(randomUUID(), randomUUID(), randomUUID(), randomUUID()));
+  }
+
+  private BulkRenewalPageProcessor controlledProcessor(BulkRenewalJobControl control,
+    BiFunction<RenewalContext, CirculationErrorHandler,
+      CompletableFuture<Result<RenewalContext>>> renewal,
+    BulkRenewOpenLoansService.PageCompletionHandler completion) {
+
+    var dataSources = new BulkRenewalPageProcessor.PageDataSources(defaultDependencies(),
+      ids -> Result.ofAsync(new MultipleRecords<>(ids.stream()
+        .map(id -> item(UUID.fromString(id), randomUUID())).toList(), ids.size())),
+      ids -> Result.ofAsync(ids.stream().collect(Collectors.toMap(Function.identity(),
+        id -> user(UUID.fromString(id))))), emptyRequestQueueLookup(),
+      loan -> Result.ofAsync(renewableLoanPolicy(randomUUID(),
+        new AppliedRuleConditions(false, false, false))));
+    return new BulkRenewalPageProcessor(dataSources, noPatronBlocks(), renewal,
+      OkapiPermissions.empty(), new JsonObject(), noOpEventPublisher(), control, completion);
+  }
+
   private BulkRenewalCachedDependencies defaultDependencies() {
     return new BulkRenewalCachedDependencies(
       () -> completedFuture(succeeded(TlrSettingsConfiguration.defaultSettings())),
@@ -1256,8 +1319,9 @@ class BulkRenewalPageProcessorTest {
     BiFunction<RenewalContext, CirculationErrorHandler,
       CompletableFuture<Result<RenewalContext>>> renewalCoordinator) {
 
-    return pageProcessor(dependencies, itemFetcher, userFetcher, noPatronBlocks(),
-      requestQueueLookup, loanPolicyResolver, renewalCoordinator);
+    var dataSources = new BulkRenewalPageProcessor.PageDataSources(dependencies, itemFetcher,
+      userFetcher, requestQueueLookup, loanPolicyResolver);
+    return pageProcessor(dataSources, noPatronBlocks(), renewalCoordinator);
   }
 
   private BulkRenewalPageProcessor pageProcessor(
@@ -1271,8 +1335,19 @@ class BulkRenewalPageProcessorTest {
     BiFunction<RenewalContext, CirculationErrorHandler,
       CompletableFuture<Result<RenewalContext>>> renewalCoordinator) {
 
-    return new BulkRenewalPageProcessor(dependencies, itemFetcher, userFetcher,
-      automatedPatronBlocksFetcher, requestQueueLookup, loanPolicyResolver, renewalCoordinator,
+    var dataSources = new BulkRenewalPageProcessor.PageDataSources(dependencies, itemFetcher,
+      userFetcher, requestQueueLookup, loanPolicyResolver);
+    return pageProcessor(dataSources, automatedPatronBlocksFetcher, renewalCoordinator);
+  }
+
+  private BulkRenewalPageProcessor pageProcessor(
+    BulkRenewalPageProcessor.PageDataSources dataSources,
+    Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>>
+      automatedPatronBlocksFetcher,
+    BiFunction<RenewalContext, CirculationErrorHandler,
+      CompletableFuture<Result<RenewalContext>>> renewalCoordinator) {
+
+    return new BulkRenewalPageProcessor(dataSources, automatedPatronBlocksFetcher, renewalCoordinator,
       OkapiPermissions.empty(), new JsonObject(), noOpEventPublisher());
   }
 

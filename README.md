@@ -604,3 +604,41 @@ The built artifacts for this module are available.
 See [configuration](https://dev.folio.org/download/artifacts) for repository access,
 and the [Docker image](https://hub.docker.com/r/folioorg/mod-circulation/).
 
+
+### Automatic bulk renewal
+
+The `_timer` handler `POST /circulation/automatic-bulk-renewal` runs every five minutes
+for each tenant. Both this timer and the retained manual endpoint
+`POST /circulation/bulk-renew-open-loans` use the same persisted job lifecycle and
+only start work within the configured window.
+
+The circulation setting named `automaticRenewalTimeWindow` is stored through
+`/circulation-settings-storage/circulation-settings`. On the first invocation the
+module persists this default value and uses it immediately:
+
+```json
+{
+  "name": "automaticRenewalTimeWindow",
+  "value": { "startTime": "00:00", "endTime": "06:30" }
+}
+```
+
+Supply a UUID `id` when creating a setting through the circulation settings API.
+Times must use `HH:mm` in the tenant's `/locale` timezone. The start is inclusive,
+the end exclusive; equal times are invalid. Windows such as `22:00` through
+`05:00` cross midnight. Each invocation reads the latest persisted setting.
+Unavailable or invalid settings prevent new jobs and are logged.
+
+Job records use `/bulk-renewal-job-storage/bulk-renewal-jobs`. `RUNNING` and
+`STOPPING` prevent another start. Tenant lifecycle operations are serialized;
+deterministic default-setting and successor-job IDs also make concurrent creates
+on separate module instances contend on storage's unique ID constraint. A job
+records eligible, processed, successful, and failed renewal counts as it runs.
+Eligible counts accumulate as pages are filtered. Individual renewal refusals
+count as failed renewals and do not fail the job.
+
+The next timer invocation outside the current window marks active work `STOPPING`.
+A dispatched renewal finishes storage updates and notifications; no further loans
+or pages are dispatched. The final status is `STOPPED`, `COMPLETED`, or `FAILED`,
+with an end timestamp and final counts. A failed job-state write stops dispatch
+and is logged; interrupted-job reconciliation is handled separately.

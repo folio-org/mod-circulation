@@ -107,18 +107,27 @@ resourceTypes:
           body:
             text/plain:
               example: "Internal server error"
+  /automatic-bulk-renewal:
+    displayName: Scheduled automatic bulk renewal
+    post:
+      description: Evaluates the tenant renewal window and starts or gracefully stops bulk renewal
+      responses:
+        204:
+          description: Timer invocation handled
+        500:
+          description: Settings or job storage could not be accessed
   /bulk-renew-open-loans:
     displayName: Trigger bulk renewal of open loans
     post:
-      description: Starts background bulk renewal processing for currently open loans
+      description: Starts a persisted bulk renewal job within the configured tenant-local automatic renewal time window
       responses:
         204:
           description: Bulk renewal job accepted
         400:
-          description: Bad request, e.g. a bulk renewal job is already running
+          description: A bulk renewal job is active or the tenant is outside the renewal time window
           body:
             text/plain:
-              example: "bulk renewal job already running"
+              example: "bulk renewal job active or outside renewal time window"
         500:
           description: "Internal server error"
           body:

@@ -51,45 +51,44 @@ public class BulkRenewalPageProcessor {
   private static final Logger log = LogManager.getLogger(MethodHandles.lookup().lookupClass());
   private static final int DEFAULT_ID_CHUNK_SIZE = BulkRenewalChunkedFetchSupport.ITEM_ID_CHUNK_SIZE;
 
-  private final BulkRenewalCachedDependencies cachedDependencies;
-  private final Function<Collection<String>, CompletableFuture<Result<MultipleRecords<Item>>>>
-    itemFetcher;
-  private final Function<Collection<String>, CompletableFuture<Result<Map<String, User>>>>
-    userFetcher;
+  private final PageDataSources dataSources;
   private final Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>>
     automatedPatronBlocksFetcher;
-  private final BulkRenewalRequestQueueLookup requestQueueLookup;
-  private final Function<Loan, CompletableFuture<Result<LoanPolicy>>>
-    loanPolicyResolver;
   private final BiFunction<RenewalContext, CirculationErrorHandler,
     CompletableFuture<Result<RenewalContext>>> renewalCoordinator;
   private final OkapiPermissions okapiPermissions;
   private final JsonObject renewalRequest;
   private final EventPublisher eventPublisher;
+  private final BulkRenewalJobControl control;
+  private final BulkRenewOpenLoansService.PageCompletionHandler completion;
 
-  public BulkRenewalPageProcessor(BulkRenewalCachedDependencies cachedDependencies,
-    Function<Collection<String>, CompletableFuture<Result<MultipleRecords<Item>>>> itemFetcher,
-    Function<Collection<String>, CompletableFuture<Result<Map<String, User>>>> userFetcher,
-    Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>>
-      automatedPatronBlocksFetcher,
-    BulkRenewalRequestQueueLookup requestQueueLookup,
-    Function<Loan, CompletableFuture<Result<LoanPolicy>>> loanPolicyResolver,
+  BulkRenewalPageProcessor(PageDataSources dataSources,
+    Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>> automatedPatronBlocksFetcher,
     BiFunction<RenewalContext, CirculationErrorHandler,
       CompletableFuture<Result<RenewalContext>>> renewalCoordinator,
     OkapiPermissions okapiPermissions,
     JsonObject renewalRequest,
     EventPublisher eventPublisher) {
 
-    this.cachedDependencies = cachedDependencies;
-    this.itemFetcher = itemFetcher;
-    this.userFetcher = userFetcher;
+    this(dataSources, automatedPatronBlocksFetcher, renewalCoordinator, okapiPermissions, renewalRequest, eventPublisher,
+      null, null);
+  }
+
+  BulkRenewalPageProcessor(PageDataSources dataSources,
+    Function<Collection<String>, CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>> automatedPatronBlocksFetcher,
+    BiFunction<RenewalContext, CirculationErrorHandler,
+      CompletableFuture<Result<RenewalContext>>> renewalCoordinator,
+    OkapiPermissions okapiPermissions, JsonObject renewalRequest, EventPublisher eventPublisher,
+    BulkRenewalJobControl control, BulkRenewOpenLoansService.PageCompletionHandler completion) {
+
+    this.dataSources = dataSources;
     this.automatedPatronBlocksFetcher = automatedPatronBlocksFetcher;
-    this.requestQueueLookup = requestQueueLookup;
-    this.loanPolicyResolver = loanPolicyResolver;
     this.renewalCoordinator = renewalCoordinator;
     this.okapiPermissions = okapiPermissions == null ? OkapiPermissions.empty() : okapiPermissions;
     this.renewalRequest = renewalRequest == null ? new JsonObject() : renewalRequest.copy();
     this.eventPublisher = eventPublisher;
+    this.control = control;
+    this.completion = completion;
   }
 
   public CompletableFuture<Result<BulkRenewalPageContext>> processPage(
@@ -115,8 +114,8 @@ public class BulkRenewalPageProcessor {
   }
 
   private CompletableFuture<Result<PreparedPage>> enrichPage(Collection<Loan> loans) {
-    return cachedDependencies.getTlrSettings()
-      .thenCompose(tlrSettingsResult -> cachedDependencies.getTimeZone()
+    return dataSources.cachedDependencies().getTlrSettings()
+      .thenCompose(tlrSettingsResult -> dataSources.cachedDependencies().getTimeZone()
         .thenCompose(timeZoneResult -> fetchItems(loans)
           .thenCompose(itemsResult -> fetchUsers(loans)
             .thenCompose(usersResult -> buildPreparedPage(loans, tlrSettingsResult,
@@ -141,7 +140,7 @@ public class BulkRenewalPageProcessor {
           }
         }
 
-        return requestQueueLookup.lookupByLoanId(validLoans, tlrSettings)
+        return dataSources.requestQueueLookup().lookupByLoanId(validLoans, tlrSettings)
           .thenApply(requestQueuesResult -> requestQueuesResult.map(requestQueues ->
             new PreparedPage(validLoans, requestQueues, tlrSettings, timeZone)));
       }))));
@@ -158,7 +157,7 @@ public class BulkRenewalPageProcessor {
     CompletableFuture<Void> policyResolution = completedFuture(null);
     for (Loan loan : loans) {
       policyResolution = policyResolution.thenCompose(ignored ->
-        loanPolicyResolver.apply(loan).thenAccept(result -> {
+        dataSources.loanPolicyResolver().apply(loan).thenAccept(result -> {
           if (result.succeeded()) {
             policiesByLoanId.put(loan.getId(), result.value());
           } else {
@@ -209,6 +208,10 @@ public class BulkRenewalPageProcessor {
     FilteredPage filteredPage, Map<String, Result<AutomatedPatronBlocks>> blocksByUserId,
     String triggeringUserId) {
 
+    if (control != null) {
+      return renewControlledPage(filteredPage, blocksByUserId, triggeringUserId);
+    }
+
     final List<RenewalContext> successfulRenewalContexts = new ArrayList<>();
     // Pre-populate with hold/recall failures recorded during eligibility filtering
     final Map<String, HttpFailure> failedRenewalsByLoanId =
@@ -217,8 +220,7 @@ public class BulkRenewalPageProcessor {
     CompletableFuture<Void> processing = completedFuture(null);
 
     for (Loan loan : filteredPage.loans()) {
-      processing = processing.thenCompose(unused ->
-        renewLoan(filteredPage, loan, triggeringUserId, blocksByUserId)
+      processing = processing.thenCompose(unused -> renewLoan(filteredPage, loan, triggeringUserId, blocksByUserId)
         .handle((result, error) -> {
           if (error != null) {
             failedRenewalsByLoanId.put(loan.getId(), failedDueToServerError(error).cause());
@@ -240,9 +242,7 @@ public class BulkRenewalPageProcessor {
       triggeringUserId, successfulRenewalContexts, failedRenewalsByLoanId)));
   }
 
-  private CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>>
-    fetchAutomatedPatronBlocks(List<Loan> loans) {
-
+  private CompletableFuture<Map<String, Result<AutomatedPatronBlocks>>> fetchAutomatedPatronBlocks(List<Loan> loans) {
     final Set<String> userIds = loans.stream()
       .map(Loan::getUserId)
       .filter(Objects::nonNull)
@@ -259,6 +259,38 @@ public class BulkRenewalPageProcessor {
         userIds.forEach(userId -> failures.put(userId, failedDueToServerError(error)));
         return failures;
       });
+  }
+
+  private CompletableFuture<Result<BulkRenewalPageContext>> renewControlledPage(
+    FilteredPage page, Map<String, Result<AutomatedPatronBlocks>> blocksByUserId,
+    String triggeringUserId) {
+
+    CompletableFuture<Result<Void>> processing = control.addEligible(page.loans().size());
+    for (Loan loan : page.loans()) {
+      processing = processing.thenCompose(previous -> previous.after(ignored ->
+        control.canDispatch().thenCompose(gate -> gate.after(allowed -> {
+          if (!Boolean.TRUE.equals(allowed)) {
+            return Result.emptyAsync();
+          }
+          return renewLoan(page, loan, triggeringUserId, blocksByUserId)
+            .exceptionally(CommonFailures::failedDueToServerError)
+            .thenCompose(renewed -> {
+              if (renewed.failed()) {
+                return control.recordRenewal(false);
+              }
+              BulkRenewalPageContext single = new BulkRenewalPageContext(List.of(loan),
+                page.requestQueuesByLoanId(), page.timeZone(), triggeringUserId,
+                List.of(renewed.value()), Map.of());
+              // Finish storing and notifying this dispatched renewal even if a stop arrives.
+              return completion.complete(single)
+                .exceptionally(CommonFailures::failedDueToServerError)
+                .thenCompose(stored -> control.recordRenewal(stored.succeeded())
+                  .thenApply(saved -> saved.failed() ? saved : stored));
+            });
+        }))));
+    }
+    return processing.thenApply(result -> result.map(ignored -> new BulkRenewalPageContext(
+      List.of(), Map.of(), page.timeZone(), triggeringUserId, List.of(), Map.of())));
   }
 
   private CompletableFuture<Result<RenewalContext>> renewLoan(FilteredPage filteredPage,
@@ -330,7 +362,7 @@ public class BulkRenewalPageProcessor {
     return result.after(renewalContext -> {
       CompletableFuture<Result<LoanPolicy>> policyFuture = resolvedPolicy != null
         ? completedFuture(succeeded(resolvedPolicy))
-        : loanPolicyResolver.apply(renewalContext.getLoan());
+        : dataSources.loanPolicyResolver().apply(renewalContext.getLoan());
 
       return policyFuture.thenCompose(policyResult -> policyResult.after(loanPolicy -> {
         RenewalContext contextWithPolicy = renewalContext.withLoan(
@@ -374,7 +406,7 @@ public class BulkRenewalPageProcessor {
 
     for (List<String> partition : itemIdPartitions) {
       fetchedItems = fetchedItems.thenCompose(existing -> existing.combineAfter(
-        ignored -> itemFetcher.apply(partition),
+        ignored -> dataSources.itemFetcher().apply(partition),
         MultipleRecords::combine));
     }
 
@@ -394,7 +426,7 @@ public class BulkRenewalPageProcessor {
 
     for (List<String> partition : userIdPartitions) {
       fetchedUsers = fetchedUsers.thenCompose(existing -> existing.combineAfter(
-        ignored -> userFetcher.apply(partition),
+        ignored -> dataSources.userFetcher().apply(partition),
         BulkRenewalPageProcessor::mergeUsers));
     }
 
@@ -431,6 +463,13 @@ public class BulkRenewalPageProcessor {
 
   private record PreparedPage(List<Loan> loans, Map<String, RequestQueue> requestQueuesByLoanId,
     TlrSettingsConfiguration tlrSettings, ZoneId timeZone) {
+  }
+
+  record PageDataSources(BulkRenewalCachedDependencies cachedDependencies,
+    Function<Collection<String>, CompletableFuture<Result<MultipleRecords<Item>>>> itemFetcher,
+    Function<Collection<String>, CompletableFuture<Result<Map<String, User>>>> userFetcher,
+    BulkRenewalRequestQueueLookup requestQueueLookup,
+    Function<Loan, CompletableFuture<Result<LoanPolicy>>> loanPolicyResolver) {
   }
 
   private record FilteredPage(List<Loan> loans, Map<String, HttpFailure> holdRecallFailures,

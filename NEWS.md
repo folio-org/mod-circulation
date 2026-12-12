@@ -1,4 +1,5 @@
 ## 24.6.0-SNAPSHOT In progress
+* Evaluate loan eligibility before bulk auto-renewal: skip loans outside the policy window, block on active holds/recalls, and emit Circulation log entries for blocked loans ([CIRC-2584](https://folio-org.atlassian.net/browse/CIRC-2584))
 * Adopt automatic-renewal Loan Policy settings and require `loan-policy-storage` 2.5 ([CIRC-2687](https://folio-org.atlassian.net/browse/CIRC-2687))
 * Add DeployConfig.json (ADR-0013 Configuration Management) ([CIRC-2666](https://folio-org.atlassian.net/browse/CIRC-2666))
 * Fix flaky tests ([CIRC-2633](https://folio-org.atlassian.net/browse/CIRC-2633))
@@ -13,6 +14,7 @@
 * Resync the users' loan anonymization preferences from mod-users every night, requires `loan-anonymization-preference-storage` 1.0 ([CIRC-2699](https://folio-org.atlassian.net/browse/CIRC-2699))
 * Cap hold-shelf expiration date at the end of loan's due date for use-at-location loans put on hold ([CIRC-2681](https://folio-org.atlassian.net/browse/CIRC-2681))
 * Evaluate loan eligibility before bulk auto-renewal ([CIRC-2584](https://folio-org.atlassian.net/browse/CIRC-2584))
+* Schedule automatic bulk renewal every five minutes within a tenant-local window, with persisted job lifecycle, statistics, and graceful stopping; requires `bulk-renewal-job-storage` 1.0 ([CIRC-2682](https://folio-org.atlassian.net/browse/CIRC-2682))
 * Use the batch automated patron blocks API during bulk auto-renewal ([CIRC-2683](https://folio-org.atlassian.net/browse/CIRC-2683))
 
 ## 24.5.0 2026-04-14
