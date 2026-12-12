@@ -167,9 +167,18 @@ public class AutomatedPatronBlocksRepository {
       String status = result.getString("status");
 
       if (STATUS_SUCCESS.equals(status)) {
-        if (result.getJsonArray("automatedPatronBlocks") == null) {
+        JsonArray blocks = result.getJsonArray("automatedPatronBlocks");
+
+        if (blocks == null) {
           return evaluationFailed(userId, "SUCCESS result has no automatedPatronBlocks");
         }
+
+        String invalidBlock = findInvalidBlock(blocks);
+
+        if (invalidBlock != null) {
+          return evaluationFailed(userId, invalidBlock);
+        }
+
         return succeeded(AutomatedPatronBlocks.from(result));
       }
 
@@ -184,6 +193,26 @@ public class AutomatedPatronBlocksRepository {
     } catch (RuntimeException e) {
       return evaluationFailed(userId, "malformed result: " + e.getMessage());
     }
+  }
+
+  /**
+   * Bulk renewal depends on blockRenewals and message only, both required by the
+   * mod-patron-blocks schema. A block missing them must not be read as "does not block".
+   */
+  private static String findInvalidBlock(JsonArray blocks) {
+    for (int i = 0; i < blocks.size(); i++) {
+      if (!(blocks.getValue(i) instanceof JsonObject block)) {
+        return "automatedPatronBlocks[" + i + "] is not an object";
+      }
+      if (!(block.getValue("blockRenewals") instanceof Boolean)) {
+        return "automatedPatronBlocks[" + i + "] has no valid blockRenewals";
+      }
+      if (!(block.getValue("message") instanceof String)) {
+        return "automatedPatronBlocks[" + i + "] has no valid message";
+      }
+    }
+
+    return null;
   }
 
   private static Result<AutomatedPatronBlocks> evaluationFailed(String userId, String reason) {

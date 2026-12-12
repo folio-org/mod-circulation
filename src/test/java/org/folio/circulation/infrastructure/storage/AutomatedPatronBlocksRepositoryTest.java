@@ -179,7 +179,47 @@ class AutomatedPatronBlocksRepositoryTest {
         List.of(new JsonObject().put("userId", USER_A).put("status", "ERROR"))),
       Arguments.of("SUCCESS with malformed blocks",
         List.of(new JsonObject().put("userId", USER_A).put("status", "SUCCESS")
-          .put("automatedPatronBlocks", new JsonArray().add("not an object")))));
+          .put("automatedPatronBlocks", new JsonArray().add("not an object")))),
+      Arguments.of("block without blockRenewals",
+        List.of(success(USER_A, block(true, "message").put("blockRenewals", (Boolean) null)))),
+      Arguments.of("block with absent blockRenewals",
+        List.of(success(USER_A, withoutField(block(true, "message"), "blockRenewals")))),
+      Arguments.of("block with non-boolean blockRenewals",
+        List.of(success(USER_A, block(true, "message").put("blockRenewals", "true")))),
+      Arguments.of("block without message",
+        List.of(success(USER_A, withoutField(block(true, "message"), "message")))),
+      Arguments.of("block with null message",
+        List.of(success(USER_A, block(true, null)))),
+      Arguments.of("block with non-string message",
+        List.of(success(USER_A, block(true, "message").put("message", 5)))),
+      Arguments.of("invalid block after a valid one",
+        List.of(success(USER_A, block(false, "ok"),
+          withoutField(block(true, "message"), "blockRenewals")))));
+  }
+
+  @Test
+  void shouldNotRequireFieldsTheBulkRenewalDoesNotUse() {
+    var minimalBlock = new JsonObject().put("blockRenewals", true).put("message", "blocked");
+    when(batchClient.post(any(JsonObject.class)))
+      .thenReturn(completedFuture(ok(success(USER_A, minimalBlock), success(USER_B))));
+
+    var results = repository.findByUserIds(List.of(USER_A, USER_B)).join();
+
+    assertTrue(results.get(USER_A).succeeded());
+    assertEquals(1, results.get(USER_A).value().getBlocks().size());
+    assertTrue(results.get(USER_A).value().getBlocks().get(0).isBlockRenewal());
+    assertTrue(results.get(USER_B).value().getBlocks().isEmpty());
+  }
+
+  @Test
+  void shouldNameTheOffendingBlockAndFieldInTheLog() {
+    when(batchClient.post(any(JsonObject.class))).thenReturn(completedFuture(ok(
+      success(USER_A, block(false, "ok"), withoutField(block(true, "m"), "blockRenewals")))));
+
+    repository.findByUserIds(List.of(USER_A)).join();
+
+    assertTrue(logCapture.hasMessageContaining("automatedPatronBlocks[1]"));
+    assertTrue(logCapture.hasMessageContaining("blockRenewals"));
   }
 
   @Test
@@ -293,6 +333,11 @@ class AutomatedPatronBlocksRepositoryTest {
       .put("blockRenewals", blockRenewals)
       .put("blockRequests", false)
       .put("message", message);
+  }
+
+  private static JsonObject withoutField(JsonObject json, String field) {
+    json.remove(field);
+    return json;
   }
 
   private static JsonObject success(String userId, JsonObject... blocks) {
