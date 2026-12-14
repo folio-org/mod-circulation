@@ -15,6 +15,7 @@ public class OverdueFinePolicyWithReminderFeesBuilder implements Builder {
   public static final String REMINDER_FEE = "reminderFee";
   public static final String NOTICE_FORMAT = "noticeFormat";
   public static final String NOTICE_TEMPLATE_ID = "noticeTemplateId";
+  public static final String BLOCK_TEMPLATE_ID = "blockTemplateId";
   public static final String COUNT_CLOSED = "countClosed";
   public static final String ALLOW_RENEWAL_OF_ITEMS_WITH_REMINDER_FEES = "allowRenewalOfItemsWithReminderFees";
 
@@ -49,13 +50,27 @@ public class OverdueFinePolicyWithReminderFeesBuilder implements Builder {
     Double reminderFee,
     String noticeFormat,
     String noticeTemplateId) {
-    getReminderSchedule().add(
-      new JsonObject()
+    return withAddedReminderEntry(interval, timeUnitId, reminderFee, noticeFormat,
+      noticeTemplateId, null);
+  }
+
+  public OverdueFinePolicyWithReminderFeesBuilder withAddedReminderEntry (
+    Integer interval,
+    String timeUnitId,
+    Double reminderFee,
+    String noticeFormat,
+    String noticeTemplateId,
+    String blockTemplateId) {
+    JsonObject entry = new JsonObject()
       .put(INTERVAL, interval)
       .put(TIME_UNIT_ID, timeUnitId)
       .put(REMINDER_FEE, reminderFee)
       .put(NOTICE_FORMAT, noticeFormat)
-      .put(NOTICE_TEMPLATE_ID, noticeTemplateId));
+      .put(NOTICE_TEMPLATE_ID, noticeTemplateId);
+    if (blockTemplateId != null) {
+      entry.put(BLOCK_TEMPLATE_ID, blockTemplateId);
+    }
+    getReminderSchedule().add(entry);
     return this;
   }
 

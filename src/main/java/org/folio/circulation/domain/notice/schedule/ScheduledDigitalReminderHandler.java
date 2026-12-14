@@ -13,10 +13,13 @@ import org.folio.circulation.domain.FeeFineOwner;
 import org.folio.circulation.domain.Item;
 import org.folio.circulation.domain.Loan;
 import org.folio.circulation.domain.LoanAction;
+import org.folio.circulation.domain.ManualBlockTemplate;
 import org.folio.circulation.domain.policy.RemindersPolicy;
 import org.folio.circulation.infrastructure.storage.CalendarRepository;
 import org.folio.circulation.infrastructure.storage.SettingsRepository;
 import org.folio.circulation.infrastructure.storage.feesandfines.FeeFineOwnerRepository;
+import org.folio.circulation.infrastructure.storage.feesandfines.ManualBlockRepository;
+import org.folio.circulation.infrastructure.storage.feesandfines.ManualBlockTemplateRepository;
 import org.folio.circulation.infrastructure.storage.loans.LoanPolicyRepository;
 import org.folio.circulation.infrastructure.storage.loans.LoanRepository;
 import org.folio.circulation.infrastructure.storage.loans.OverdueFinePolicyRepository;
@@ -28,6 +31,7 @@ import org.folio.circulation.support.utils.ClockUtil;
 import org.folio.circulation.support.utils.DateFormatUtil;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
@@ -37,10 +41,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static java.util.Objects.isNull;
 import static java.util.concurrent.CompletableFuture.completedFuture;
+import static org.apache.commons.lang3.StringUtils.firstNonBlank;
+import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.folio.circulation.domain.ItemStatus.CLAIMED_RETURNED;
 import static org.folio.circulation.domain.ItemStatus.DECLARED_LOST;
 import static org.folio.circulation.domain.notice.TemplateContextUtil.createLoanNoticeContext;
 import static org.folio.circulation.domain.representations.ContributorsToNamesMapper.mapContributorNamesToJson;
+import static org.folio.circulation.support.json.JsonPropertyWriter.write;
 import static org.folio.circulation.support.results.Result.*;
 import static org.folio.circulation.support.results.MappingFunctions.when;
 import static org.folio.circulation.support.results.ResultBinding.mapResult;
@@ -71,6 +78,9 @@ public class ScheduledDigitalReminderHandler extends LoanScheduledNoticeHandler 
 
   private final SettingsRepository settingsRepository;
 
+  private final ManualBlockTemplateRepository manualBlockTemplateRepository;
+  private final ManualBlockRepository manualBlockRepository;
+
 
   static final String ACCOUNT_FEE_FINE_ID_VALUE = "6b830703-f828-4e38-a0bb-ee81deacbd03";
   static final String ACCOUNT_FEE_FINE_TYPE_VALUE = "Reminder fee";
@@ -89,6 +99,8 @@ public class ScheduledDigitalReminderHandler extends LoanScheduledNoticeHandler 
     this.feeFineOwnerRepository = new FeeFineOwnerRepository(clients);
     this.accountsStorageClient = clients.accountsStorageClient();
     this.feeFineActionsStorageClient = clients.feeFineActionsStorageClient();
+    this.manualBlockTemplateRepository = new ManualBlockTemplateRepository(clients);
+    this.manualBlockRepository = new ManualBlockRepository(clients);
   }
 
   @Override
@@ -110,8 +122,10 @@ public class ScheduledDigitalReminderHandler extends LoanScheduledNoticeHandler 
     log.info("processNotice:: processing notice {} for loan {}",
       context.getNotice().getId(), context.getLoan() != null ? context.getLoan().getId() : "null");
     return ofAsync(context)
+      .thenCompose(r -> r.after(this::fetchBlockTemplate))
       .thenCompose(r -> r.after(this::persistAccount))
       .thenCompose(r -> r.after(this::createFeeFineAction))
+      .thenCompose(r -> r.after(this::createPatronBlock))
       .thenCompose(r -> r.after(this::sendNotice))
       .thenApply(r -> markNoticeSent(r, noticeSent))
       .thenCompose(r -> r.after(this::updateLoan))
@@ -268,6 +282,37 @@ public class ScheduledDigitalReminderHandler extends LoanScheduledNoticeHandler 
         .with(ReminderFeeAction.DATE_ACTION, ClockUtil.getZonedDateTime());
     return feeFineActionsStorageClient.post(reminderFeeAction.asJson())
       .thenApply(r -> Result.succeeded(context.withChargeAction(new FeeFineAction(reminderFeeAction.asJson()))));
+  }
+
+  private CompletableFuture<Result<ScheduledNoticeContext>> fetchBlockTemplate(
+    ScheduledNoticeContext context) {
+
+    final String blockTemplateId = context.getLoan().getNextReminder().getBlockTemplateId();
+    if (isNoticeIrrelevant(context) || isBlank(blockTemplateId)) {
+      return ofAsync(() -> context);
+    }
+    log.info("fetchBlockTemplate:: fetching block template {} for loan {}", blockTemplateId,
+      context.getLoan().getId());
+
+    return manualBlockTemplateRepository.getById(blockTemplateId)
+      .thenApply(mapResult(context::withBlockTemplate))
+      .thenApply(r -> r.mapFailure(failure -> publishErrorEvent(failure, context.getNotice())));
+  }
+
+  private CompletableFuture<Result<ScheduledNoticeContext>> createPatronBlock(
+    ScheduledNoticeContext context) {
+
+    final ManualBlockTemplate template = context.getBlockTemplate();
+    if (template == null) {
+      return ofAsync(() -> context);
+    }
+    final Loan loan = context.getLoan();
+    log.info("createPatronBlock:: creating block for reminder {} of loan {}",
+      loan.getNextReminder().getSequenceNumber(), loan.getId());
+
+    return manualBlockRepository.createIfAbsent(blockJson(template, loan))
+      .thenApply(mapResult(v -> context))
+      .thenApply(r -> r.mapFailure(failure -> publishErrorEvent(failure, context.getNotice())));
   }
 
   /**
@@ -443,6 +488,30 @@ public class ScheduledDigitalReminderHandler extends LoanScheduledNoticeHandler 
       return json;
     }
 
+  }
+
+  private static JsonObject blockJson(ManualBlockTemplate template, Loan loan) {
+    final int sequenceNumber = loan.getNextReminder().getSequenceNumber();
+    final Item item = loan.getItem();
+    final String itemDescription = isBlank(item.getBarcode())
+      ? item.getTitle()
+      : String.format("%s (%s)", item.getTitle(), item.getBarcode());
+
+    final JsonObject json = new JsonObject();
+    write(json, "id", UUID.nameUUIDFromBytes(("reminder-patron-block:" + loan.getId() + ":"
+      + sequenceNumber).getBytes(StandardCharsets.UTF_8)).toString());
+    write(json, "type", "Manual");
+    write(json, "userId", loan.getUserId());
+    write(json, "desc", firstNonBlank(template.getBlockDesc(), template.getDesc(),
+      template.getName(), "Blocked because of reminder fees"));
+    write(json, "code", template.getCode());
+    write(json, "patronMessage", template.getPatronMessage());
+    write(json, "staffInformation", String.format("Reminder fee sequence %d: %s",
+      sequenceNumber, itemDescription));
+    write(json, "borrowing", template.isBorrowing());
+    write(json, "renewals", template.isRenewals());
+    write(json, "requests", template.isRequests());
+    return json;
   }
 
 }

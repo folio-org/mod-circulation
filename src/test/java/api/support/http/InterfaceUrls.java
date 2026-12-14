@@ -292,8 +292,12 @@ public class InterfaceUrls {
       .format("/circulation/requests/queue/instance/%s", instanceId));
   }
 
-  static URL userManualBlocksStorageUrl() {
-    return APITestContext.viaOkapiModuleUrl("/manualblocks");
+  static URL userManualBlocksStorageUrl(String subPath) {
+    return APITestContext.viaOkapiModuleUrl("/manualblocks" + subPath);
+  }
+
+  static URL manualBlockTemplatesUrl(String subPath) {
+    return APITestContext.viaOkapiModuleUrl("/manual-block-templates" + subPath);
   }
 
   static URL automatedPatronBlocksStorageUrl() {

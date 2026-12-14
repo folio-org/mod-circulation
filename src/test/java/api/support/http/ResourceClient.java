@@ -179,8 +179,11 @@ public class ResourceClient {
   }
 
   public static ResourceClient forUserManualBlocks() {
-    return new ResourceClient(subPath ->
-      InterfaceUrls.userManualBlocksStorageUrl(), "manualblocks");
+    return new ResourceClient(InterfaceUrls::userManualBlocksStorageUrl, "manualblocks");
+  }
+
+  public static ResourceClient forManualBlockTemplates() {
+    return new ResourceClient(InterfaceUrls::manualBlockTemplatesUrl, "manualBlockTemplates");
   }
 
   public static ResourceClient forAutomatedPatronBlocks() {

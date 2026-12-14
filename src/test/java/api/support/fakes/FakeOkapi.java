@@ -25,6 +25,7 @@ import java.util.Objects;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.folio.circulation.support.BadRequestFailure;
 import org.folio.circulation.support.ValidationErrorFailure;
 import org.folio.circulation.support.HttpFailure;
 import org.folio.circulation.support.http.client.OkapiHttpClient;
@@ -316,6 +317,15 @@ public class FakeOkapi extends AbstractVerticle {
       .withCollectionPropertyName("manualblocks")
       .withRootPath("/manualblocks")
       .withQueryParameters("userId")
+      .withRecordConstraint(this::manualBlockAlreadyExists)
+      .create()
+      .register(router);
+
+    new FakeStorageModuleBuilder()
+      .withRecordName("manual block template")
+      .withCollectionPropertyName("manualBlockTemplates")
+      .withRootPath("/manual-block-templates")
+      .withRequiredProperties("name")
       .create()
       .register(router);
 
@@ -463,6 +473,17 @@ public class FakeOkapi extends AbstractVerticle {
         log.info("Listening on {}", server.actualPort());
         startFuture.complete();
       });
+  }
+
+  // Like mod-feesfines, reject a block whose id already exists with a generic 400
+  private Result<Object> manualBlockAlreadyExists(Collection<JsonObject> existingBlocks,
+    JsonObject block) {
+
+    return existingBlocks.stream()
+      .filter(existing -> Objects.equals(existing.getString("id"), block.getString("id")))
+      .findAny()
+      .map(existing -> Result.failed(new BadRequestFailure("Unable to process request")))
+      .orElse(Result.succeeded(null));
   }
 
   private Result<Object> userHasAlreadyAcquiredLock(Collection<JsonObject> existingRequests, JsonObject currentRequest) {
