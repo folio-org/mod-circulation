@@ -1323,7 +1323,8 @@
             "bulk-renewal-job-storage.bulk-renewal-jobs.item.get",
             "bulk-renewal-job-storage.bulk-renewal-jobs.item.post",
             "bulk-renewal-job-storage.bulk-renewal-jobs.item.put",
-            "locale.item.get"
+            "locale.item.get",
+            "patron-blocks.automated-patron-blocks.batch.post"
           ],
           "unit": "minute",
           "delay": "5"
