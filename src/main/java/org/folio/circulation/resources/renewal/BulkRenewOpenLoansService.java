@@ -2,7 +2,6 @@ package org.folio.circulation.resources.renewal;
 
 import static java.util.Objects.requireNonNull;
 import static java.util.concurrent.CompletableFuture.completedFuture;
-import static org.folio.circulation.resources.handlers.error.CirculationErrorType.USER_IS_BLOCKED_AUTOMATICALLY;
 import static org.folio.circulation.resources.handlers.error.CirculationErrorType.USER_IS_BLOCKED_MANUALLY;
 import static org.folio.circulation.support.results.CommonFailures.failedDueToServerError;
 import static org.folio.circulation.support.results.Result.emptyAsync;
@@ -354,8 +353,9 @@ public class BulkRenewOpenLoansService {
         requestQueueLookup,
         RealRunnerFactories.loanPolicyResolver(cachedDependencies, loanPolicyRepository));
       BulkRenewalPageProcessor pageProcessor = new BulkRenewalPageProcessor(dataSources,
+        automatedPatronBlocksRepository::findByUserIds,
         (renewalContext, errorHandler) -> renewLoan(clients, renewResource, renewalContext,
-          errorHandler, okapiPermissions, automatedPatronBlocksRepository),
+          errorHandler, okapiPermissions),
         okapiPermissions,
         renewalRequest,
         new EventPublisher(clients), control,
@@ -369,11 +369,9 @@ public class BulkRenewOpenLoansService {
 
     private CompletableFuture<Result<RenewalContext>> renewLoan(Clients clients,
       RenewByBarcodeResource renewResource, RenewalContext renewalContext,
-      CirculationErrorHandler errorHandler, OkapiPermissions okapiPermissions,
-      AutomatedPatronBlocksRepository automatedPatronBlocksRepository) {
+      CirculationErrorHandler errorHandler, OkapiPermissions okapiPermissions) {
 
-      return applyPatronBlockValidations(clients, okapiPermissions,
-          automatedPatronBlocksRepository, renewalContext, errorHandler)
+      return applyPatronBlockValidations(clients, okapiPermissions, renewalContext, errorHandler)
         .thenCompose(result -> result.after(context -> renewPreparedLoan(context, errorHandler,
           overdueFineContext -> new OverdueFinePolicyRepository(clients)
             .findOverdueFinePolicyForLoan(succeeded(overdueFineContext.getLoan()))
@@ -383,25 +381,21 @@ public class BulkRenewOpenLoansService {
             preparedContext, handler))));
     }
 
+    /**
+     * Manual patron blocks only. Automated patron blocks are evaluated for the whole page
+     * by {@link BulkRenewalPageProcessor} through the batch API.
+     */
     private CompletableFuture<Result<RenewalContext>> applyPatronBlockValidations(
-      Clients clients, OkapiPermissions okapiPermissions,
-      AutomatedPatronBlocksRepository automatedPatronBlocksRepository,
-      RenewalContext renewalContext, CirculationErrorHandler errorHandler) {
+      Clients clients, OkapiPermissions okapiPermissions, RenewalContext renewalContext,
+      CirculationErrorHandler errorHandler) {
 
-      JsonObject renewalRequest = renewalContext.getRenewalRequest();
       Validator<RenewalContext> manualPatronBlocksValidator =
-        RenewalPreRenewalValidator.createManualPatronBlocksValidator(renewalRequest,
-          okapiPermissions, clients);
-      Validator<RenewalContext> automatedPatronBlocksValidator =
-        RenewalPreRenewalValidator.createAutomatedPatronBlocksValidator(renewalRequest,
-          okapiPermissions, automatedPatronBlocksRepository);
+        RenewalPreRenewalValidator.createManualPatronBlocksValidator(
+          renewalContext.getRenewalRequest(), okapiPermissions, clients);
 
       return RenewalPreRenewalValidator.refuseWhenRenewalActionIsBlockedForPatron(
         manualPatronBlocksValidator, succeeded(renewalContext), errorHandler,
-        USER_IS_BLOCKED_MANUALLY)
-        .thenCompose(result -> RenewalPreRenewalValidator.refuseWhenRenewalActionIsBlockedForPatron(
-          automatedPatronBlocksValidator, result, errorHandler,
-          USER_IS_BLOCKED_AUTOMATICALLY));
+        USER_IS_BLOCKED_MANUALLY);
     }
 
     private CompletableFuture<Result<RenewalContext>> applyRenewalLogic(Clients clients,
