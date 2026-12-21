@@ -131,8 +131,16 @@ public class ScheduledDigitalReminderHandler extends LoanScheduledNoticeHandler 
       .thenApply(r -> r.next(this::failWhenLoanIsIncomplete));
   }
 
-  private CompletableFuture<Result<ScheduledNoticeContext>> fetchTemplateUnlessNoticeFormatIsNone(ScheduledNoticeContext context) {
-    return isNoticeFormatNone(context) ? ofAsync(context) : fetchTemplate(context);
+  @Override
+  protected CompletableFuture<Result<ScheduledNoticeContext>> fetchTemplate(
+    ScheduledNoticeContext context) {
+
+    if (isNoticeFormatNone(context)) {
+      log.info("fetchTemplate:: notice {} has format None, skipping template lookup",
+        context.getNotice().getId());
+      return ofAsync(context);
+    }
+    return super.fetchTemplate(context);
   }
 
   private static boolean isNoticeFormatNone(ScheduledNoticeContext context) {
@@ -153,7 +161,7 @@ public class ScheduledDigitalReminderHandler extends LoanScheduledNoticeHandler 
     log.info("fetchData:: fetching data for digital reminder notice {}", context.getNotice().getId());
     return ofAsync(() -> context)
       .thenApply(r -> r.next(this::failWhenNoticeHasNoLoanId))
-      .thenCompose(r -> r.after(this::fetchTemplateUnlessNoticeFormatIsNone))
+      .thenCompose(r -> r.after(this::fetchTemplate))
       .thenCompose(r -> r.after(this::fetchLoan))
       .thenApply(r -> r.next(this::failWhenLoanHasNoNextReminderScheduled))
       .thenCompose(r -> r.after(this::instantiateReminderFeeAccount));
