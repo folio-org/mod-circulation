@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.folio.circulation.domain.Loan;
 import org.folio.circulation.domain.RequestQueue;
 import org.folio.circulation.domain.policy.LoanPolicy;
+import org.folio.circulation.domain.policy.Period;
 import org.folio.circulation.support.utils.ClockUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -203,6 +204,67 @@ class BulkRenewalEligibilityFilterTest {
     assertTrue(result.holdRecallFailures().isEmpty());
   }
 
+  // ── Rule 4: short-term loan policies ───────────────────────────────────────
+
+  @Test
+  void shouldExcludeShortTermLoanWithHourlyPolicy() {
+    var loan = loan(dueInDays(2));
+    var shortTermPolicy = policyWithLoanPeriod(Period.hours(2), true, 7);
+
+    var result = BulkRenewalEligibilityFilter.filter(List.of(loan),
+      Map.of(loan.getId(), shortTermPolicy), Map.of(), UTC);
+
+    assertTrue(result.eligible().isEmpty());
+    assertTrue(result.holdRecallFailures().isEmpty());
+  }
+
+  @Test
+  void shouldExcludeShortTermLoanWithMinutesPolicy() {
+    var loan = loan(dueInDays(2));
+    var shortTermPolicy = policyWithLoanPeriod(Period.minutes(30), true, 7);
+
+    var result = BulkRenewalEligibilityFilter.filter(List.of(loan),
+      Map.of(loan.getId(), shortTermPolicy), Map.of(), UTC);
+
+    assertTrue(result.eligible().isEmpty());
+    assertTrue(result.holdRecallFailures().isEmpty());
+  }
+
+  @Test
+  void shouldIncludeLoansAtOneDayLoanPeriodBoundary() {
+    var twentyFourHourLoan = loan(dueInDays(2));
+    var oneDayLoan = loan(dueInDays(2));
+    var policy24Hour = policyWithLoanPeriod(Period.hours(24), true, 7);
+    var policyOneDay = policyWithLoanPeriod(Period.days(1), true, 7);
+
+    var result = BulkRenewalEligibilityFilter.filter(List.of(twentyFourHourLoan, oneDayLoan),
+      Map.of(twentyFourHourLoan.getId(), policy24Hour, oneDayLoan.getId(), policyOneDay),
+      Map.of(), UTC);
+
+    assertEquals(List.of(twentyFourHourLoan, oneDayLoan), result.eligible());
+    assertTrue(result.holdRecallFailures().isEmpty());
+  }
+
+  @Test
+  void shouldFilterMixedBatchExcludingShortTermLoansSilently() {
+    var hourlyLoan = loan(dueInDays(2));
+    var minutesLoan = loan(dueInDays(2));
+    var oneDayLoan = loan(dueInDays(2));
+    var multiDayLoan = loan(dueInDays(2));
+
+    var result = BulkRenewalEligibilityFilter.filter(
+      List.of(hourlyLoan, oneDayLoan, minutesLoan, multiDayLoan),
+      Map.of(
+        hourlyLoan.getId(), policyWithLoanPeriod(Period.hours(2), true, 7),
+        minutesLoan.getId(), policyWithLoanPeriod(Period.minutes(45), true, 7),
+        oneDayLoan.getId(), policyWithLoanPeriod(Period.days(1), true, 7),
+        multiDayLoan.getId(), policyWithLoanPeriod(Period.days(2), true, 7)),
+      Map.of(), UTC);
+
+    assertEquals(List.of(oneDayLoan, multiDayLoan), result.eligible());
+    assertTrue(result.holdRecallFailures().isEmpty());
+  }
+
   // ── Helpers ──────────────────────────────────────────────────────────────────
 
   private static Loan loan(ZonedDateTime dueDate) {
@@ -233,6 +295,15 @@ class BulkRenewalEligibilityFilterTest {
       .withAutomaticRenewal(autoRenewal)
       .withFirstAutomaticRenewalAttemptDaysBeforeDueDate(firstAttemptDays)
       .withAutomaticRenewalRetryPeriodInDays(retryDays)
+      .create());
+  }
+
+  private static LoanPolicy policyWithLoanPeriod(Period period, boolean autoRenewal,
+      Integer firstAttemptDays) {
+    return LoanPolicy.from(new LoanPolicyBuilder()
+      .rolling(period)
+      .withAutomaticRenewal(autoRenewal)
+      .withFirstAutomaticRenewalAttemptDaysBeforeDueDate(firstAttemptDays)
       .create());
   }
 

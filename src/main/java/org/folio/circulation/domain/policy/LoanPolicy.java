@@ -220,6 +220,15 @@ public class LoanPolicy extends Policy {
     }
   }
 
+  public boolean hasLoanPeriodShorterThanOneDay() {
+    JsonObject loansPolicy = getLoansPolicy();
+    if (loansPolicy == null || !isRolling(loansPolicy)) {
+      return false;
+    }
+
+    return getPeriod(loansPolicy).isShorterThanOneDay();
+  }
+
   private ValidationError loanPolicyValidationError(String message) {
     return RenewalValidator.loanPolicyValidationError(this, message);
   }
@@ -497,7 +506,7 @@ public class LoanPolicy extends Policy {
         loan.isOverdue() &&
         allowRecallsToExtendOverdueLoans() &&
         getAlternateRecallReturnInterval() != null ?
-        getDueDate("alternateRecallReturnInterval", recalls, systemDate, systemDate) :
+        getDueDate(ALTERNATE_RECALL_RETURN_INTERVAL, recalls, systemDate, systemDate) :
         getDueDate("recallReturnInterval", recalls, systemDate, systemDate);
 
     final List<ValidationError> errors = new ArrayList<>();

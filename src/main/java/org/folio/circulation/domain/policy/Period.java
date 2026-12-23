@@ -335,6 +335,19 @@ public class Period {
     }
   }
 
+  public boolean isShorterThanOneDay() {
+    if (duration == null || duration <= 0 || interval == null) {
+      return false;
+    }
+
+    return switch (interval) {
+      case MINUTES -> duration < MINUTES_PER_DAY;
+      case HOURS -> duration < HOURS_PER_DAY;
+      case DAYS, WEEKS, MONTHS -> false;
+      default -> false;
+    };
+  }
+
   @Override
   public String toString() {
     return "Period{" +

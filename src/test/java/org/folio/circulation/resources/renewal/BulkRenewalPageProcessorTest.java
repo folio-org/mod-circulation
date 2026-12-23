@@ -3,6 +3,7 @@ package org.folio.circulation.resources.renewal;
 import static java.util.UUID.randomUUID;
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.folio.circulation.domain.policy.Period.days;
+import static org.folio.circulation.domain.policy.Period.hours;
 import static org.folio.circulation.resources.handlers.error.CirculationErrorType.USER_IS_BLOCKED_MANUALLY;
 import static org.folio.circulation.resources.renewal.BulkRenewalChunkedFetchSupport.ITEM_ID_CHUNK_SIZE;
 import static org.folio.circulation.support.results.CommonFailures.failedDueToServerError;
@@ -16,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -49,6 +51,7 @@ import org.folio.circulation.domain.User;
 import org.folio.circulation.domain.configuration.TlrSettingsConfiguration;
 import org.folio.circulation.domain.policy.LoanPolicy;
 import org.folio.circulation.domain.policy.NoFixedDueDateSchedules;
+import org.folio.circulation.domain.policy.Period;
 import org.folio.circulation.domain.policy.FixedDueDateSchedules;
 import org.folio.circulation.domain.policy.OverdueFinePolicy;
 import org.folio.circulation.domain.validation.Validator;
@@ -1068,6 +1071,98 @@ class BulkRenewalPageProcessorTest {
     assertEquals(0, fetcherCalls.get());
   }
 
+  @Test
+  void shouldSkipShortTermLoanWithoutRenewalLogOrPatronBlockCheck() {
+    var conditions = new AppliedRuleConditions(false, false, false);
+    var shortTermUser = randomUUID();
+    var longTermUser = randomUUID();
+    var shortTermLoan = loan(randomUUID(), randomUUID(), randomUUID(), shortTermUser);
+    var longTermLoan = loan(randomUUID(), randomUUID(), randomUUID(), longTermUser);
+    var shortTermPolicy = renewableLoanPolicy(randomUUID(), hours(2), conditions);
+    var longTermPolicy = renewableLoanPolicy(randomUUID(), days(10), conditions);
+    var fetchedUserIds = new CopyOnWriteArrayList<Collection<String>>();
+    var coordinatedLoanIds = new CopyOnWriteArrayList<String>();
+    var eventPublisher = mock(EventPublisher.class);
+    when(eventPublisher.publishAutomaticRenewalFailureLogEvent(any(), any(), any()))
+      .thenReturn(completedFuture(succeeded(null)));
+    var renewal = regularRenewalCoordinator(ZonedDateTime.now());
+    var dataSources = new BulkRenewalPageProcessor.PageDataSources(defaultDependencies(),
+      ids -> completedFuture(succeeded(new MultipleRecords<>(List.of(), 0))),
+      userIds -> completedFuture(succeeded(Map.of(
+        shortTermUser.toString(), user(shortTermUser),
+        longTermUser.toString(), user(longTermUser)))),
+      emptyRequestQueueLookup(),
+      loan -> completedFuture(succeeded(
+        loan.getId().equals(shortTermLoan.getId()) ? shortTermPolicy : longTermPolicy)));
+
+    var processor = new BulkRenewalPageProcessor(dataSources,
+      userIds -> {
+        fetchedUserIds.add(List.copyOf(userIds));
+        return completedFuture(userIds.stream().collect(Collectors.toMap(
+          Function.identity(), ignored -> succeeded(new AutomatedPatronBlocks()))));
+      },
+      (context, errorHandler) -> {
+        coordinatedLoanIds.add(context.getLoan().getId());
+        return renewal.apply(context, errorHandler);
+      },
+      OkapiPermissions.empty(), new JsonObject(), eventPublisher);
+
+    var result = processor.processPage(
+      page(shortTermLoan, longTermLoan), "trigger-user", "job-short-term", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(List.of(longTermLoan.getId()), result.value().loans().stream()
+      .map(Loan::getId).toList());
+    assertEquals(List.of(longTermLoan.getId()), result.value().successfulLoans().stream()
+      .map(Loan::getId).toList());
+    assertEquals(0, result.value().failedCount());
+    assertTrue(!result.value().failedRenewalsByLoanId().containsKey(shortTermLoan.getId()));
+    assertEquals(List.of(longTermLoan.getId()), coordinatedLoanIds);
+    assertEquals(1, fetchedUserIds.size());
+    assertEquals(Set.of(longTermUser.toString()), new HashSet<>(fetchedUserIds.get(0)));
+    verify(eventPublisher, never()).publishAutomaticRenewalFailureLogEvent(any(), any(), any());
+  }
+
+  @Test
+  void shouldNotFetchPatronBlocksWhenOnlyShortTermLoansOnPage() {
+    var conditions = new AppliedRuleConditions(false, false, false);
+    var patron = randomUUID();
+    var loan = loan(randomUUID(), randomUUID(), randomUUID(), patron);
+    var policy = renewableLoanPolicy(randomUUID(), hours(2), conditions);
+    var fetcherCalls = new AtomicInteger();
+    var coordinatedLoanIds = new CopyOnWriteArrayList<String>();
+    var eventPublisher = mock(EventPublisher.class);
+    when(eventPublisher.publishAutomaticRenewalFailureLogEvent(any(), any(), any()))
+      .thenReturn(completedFuture(succeeded(null)));
+    var dataSources = new BulkRenewalPageProcessor.PageDataSources(defaultDependencies(),
+      ids -> completedFuture(succeeded(new MultipleRecords<>(List.of(), 0))),
+      userIds -> completedFuture(succeeded(Map.of(patron.toString(), user(patron)))),
+      emptyRequestQueueLookup(),
+      ignoredLoan -> completedFuture(succeeded(policy)));
+
+    var processor = new BulkRenewalPageProcessor(dataSources,
+      userIds -> {
+        fetcherCalls.incrementAndGet();
+        return noPatronBlocks().apply(userIds);
+      },
+      (context, errorHandler) -> {
+        coordinatedLoanIds.add(context.getLoan().getId());
+        return completedFuture(succeeded(context));
+      },
+      OkapiPermissions.empty(), new JsonObject(), eventPublisher);
+
+    var result = processor.processPage(
+      page(loan), "trigger-user", "job-only-short-term", 1).join();
+
+    assertTrue(result.succeeded());
+    assertEquals(0, result.value().attemptedCount());
+    assertEquals(0, result.value().successfulCount());
+    assertEquals(0, result.value().failedCount());
+    assertEquals(0, fetcherCalls.get());
+    assertTrue(coordinatedLoanIds.isEmpty());
+    verify(eventPublisher, never()).publishAutomaticRenewalFailureLogEvent(any(), any(), any());
+  }
+
   private Loan renewableLoan(UUID userId) {
     return loan(randomUUID(), randomUUID(), randomUUID(), userId)
       .changeDueDate(ZonedDateTime.now().plusDays(5));
@@ -1202,9 +1297,15 @@ class BulkRenewalPageProcessorTest {
   }
 
   private LoanPolicy renewableLoanPolicy(UUID policyId, AppliedRuleConditions ruleConditions) {
+    return renewableLoanPolicy(policyId, days(10), ruleConditions);
+  }
+
+  private LoanPolicy renewableLoanPolicy(UUID policyId, Period loanPeriod,
+    AppliedRuleConditions ruleConditions) {
+
     return new LoanPolicy(new LoanPolicyBuilder()
       .withId(policyId)
-      .rolling(days(10))
+      .rolling(loanPeriod)
       .renewFromCurrentDueDate()
       .withAutomaticRenewal(true)
       .withFirstAutomaticRenewalAttemptDaysBeforeDueDate(365)
