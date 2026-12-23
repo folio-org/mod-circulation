@@ -53,6 +53,12 @@ public final class BulkRenewalEligibilityFilter {
         continue;
       }
 
+      if (policy.hasLoanPeriodShorterThanOneDay()) {
+        log.debug("filter:: loanId={} excluded: loan period is shorter than one day"
+          + " in policyId={}", loan.getId(), policy.getId());
+        continue;
+      }
+
       Integer firstAttemptDays = policy.getFirstAutomaticRenewalAttemptDaysBeforeDueDate();
       if (firstAttemptDays == null) {
         log.debug("filter:: loanId={} excluded: outside eligibility window"

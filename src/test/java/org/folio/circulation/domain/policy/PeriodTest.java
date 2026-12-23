@@ -30,12 +30,12 @@ class PeriodTest {
   private static final int MINUTES_PER_MONTH = MINUTES_PER_DAY * DAYS_PER_MONTH;
 
   @BeforeEach
-  public void beforeEach() {
+  void beforeEach() {
     ClockUtil.setClock(Clock.fixed(Instant.parse("2020-10-20T10:20:10.000Z"), UTC));
   }
 
   @AfterEach
-  public void afterEach() {
+  void afterEach() {
     // The clock must be reset after each test.
     ClockUtil.setDefaultClock();
   }
@@ -50,6 +50,22 @@ class PeriodTest {
   })
   void toMinutes(int id, String interval, Long duration, int expectedResult) {
     assertEquals(expectedResult, Period.from(duration, interval).toMinutes(), "For test " + id);
+  }
+
+  @ParameterizedTest
+  @CsvSource(value = {
+    "Minutes, 1439, true",
+    "Minutes, 1440, false",
+    "Hours, 23, true",
+    "Hours, 24, false",
+    "Days, 1, false",
+    "Weeks, 1, false",
+    "Months, 1, false",
+    "Unknown, 1, false",
+    "null, 1, false",
+  })
+  void isShorterThanOneDay(String interval, int duration, boolean expected) {
+    assertEquals(expected, Period.from(duration, interval).isShorterThanOneDay());
   }
 
   @Test
