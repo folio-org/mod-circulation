@@ -109,9 +109,21 @@ public class CloseLoanWithLostItemService {
       .allMatch(Account::isClosed);
   }
 
+  private boolean hasLostItemFees(Loan loan) {
+    return loan.getAccounts().stream()
+      .anyMatch(account -> lostItemFeeTypes().contains(account.getFeeFineType()));
+  }
+
   private boolean shouldCloseLoan(Loan loan) {
     if (allLostFeesClosed(loan)) {
       ActualCostRecord actualCostRecord = loan.getActualCostRecord();
+      if (actualCostRecord == null && !hasLostItemFees(loan)) {
+        // allMatch over an empty stream is true: nothing has been billed yet
+        // (e.g. aged to lost, lost item fee not billed), so closing is premature
+        log.info("shouldCloseLoan:: no actual cost record and no lost item fees billed yet " +
+          "for loanId: {}", loan::getId);
+        return false;
+      }
       if (actualCostRecord == null || actualCostRecord.getStatus() == CANCELLED) {
         log.info("shouldCloseLoan:: all lost fees closed and no open actual cost record for loanId: {}",
           loan::getId);

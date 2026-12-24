@@ -1,3 +1,6 @@
+## 24.5.5 2026-12-24
+* Fix issue with closing loan after fee payment ([CIRC-2725](https://folio-org.atlassian.net/browse/CIRC-2725))
+
 ## 24.5.4 2026-11-05
 * Add request queue locking ([CIRC-2700](https://folio-org.atlassian.net/browse/CIRC-2700))
 
