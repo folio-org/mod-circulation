@@ -47,28 +47,28 @@ public final class BulkRenewalEligibilityFilter {
       LoanPolicy policy = policiesByLoanId.get(loan.getId());
 
       if (policy == null || !policy.isAutomaticRenewalEnabled()) {
-        log.debug("filter:: loanId={} excluded: automaticRenewal disabled or absent"
+        log.info("filter:: loanId={} excluded: automaticRenewal disabled or absent"
           + " in policyId={}", loan.getId(),
           policy != null ? policy.getId() : "null");
         continue;
       }
 
       if (policy.hasLoanPeriodShorterThanOneDay()) {
-        log.debug("filter:: loanId={} excluded: loan period is shorter than one day"
+        log.info("filter:: loanId={} excluded: loan period is shorter than one day"
           + " in policyId={}", loan.getId(), policy.getId());
         continue;
       }
 
       Integer firstAttemptDays = policy.getFirstAutomaticRenewalAttemptDaysBeforeDueDate();
       if (firstAttemptDays == null) {
-        log.debug("filter:: loanId={} excluded: outside eligibility window"
+        log.info("filter:: loanId={} excluded: outside eligibility window"
           + " (daysUntilDue=N/A, firstAttemptDays=null)", loan.getId());
         continue;
       }
 
       var dueDate = loan.getDueDate();
       if (dueDate == null) {
-        log.debug("filter:: loanId={} excluded: due date is null", loan.getId());
+        log.info("filter:: loanId={} excluded: due date is null", loan.getId());
         continue;
       }
 
@@ -77,7 +77,7 @@ public final class BulkRenewalEligibilityFilter {
         dueDate.withZoneSameInstant(timeZone).toLocalDate());
 
       if (daysUntilDue > firstAttemptDays) {
-        log.debug("filter:: loanId={} excluded: outside eligibility window"
+        log.info("filter:: loanId={} excluded: outside eligibility window"
           + " (daysUntilDue={}, firstAttemptDays={})",
           loan.getId(), daysUntilDue, firstAttemptDays);
         continue;

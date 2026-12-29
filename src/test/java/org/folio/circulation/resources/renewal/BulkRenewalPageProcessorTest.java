@@ -11,6 +11,7 @@ import static org.folio.circulation.support.ValidationErrorFailure.singleValidat
 import static org.folio.circulation.support.results.Result.failed;
 import static org.folio.circulation.support.results.Result.succeeded;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -1116,7 +1117,7 @@ class BulkRenewalPageProcessorTest {
     assertEquals(List.of(longTermLoan.getId()), result.value().successfulLoans().stream()
       .map(Loan::getId).toList());
     assertEquals(0, result.value().failedCount());
-    assertTrue(!result.value().failedRenewalsByLoanId().containsKey(shortTermLoan.getId()));
+    assertFalse(result.value().failedRenewalsByLoanId().containsKey(shortTermLoan.getId()));
     assertEquals(List.of(longTermLoan.getId()), coordinatedLoanIds);
     assertEquals(1, fetchedUserIds.size());
     assertEquals(Set.of(longTermUser.toString()), new HashSet<>(fetchedUserIds.get(0)));

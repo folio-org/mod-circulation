@@ -180,20 +180,14 @@ public class Period {
       return failedValidation(onUnrecognisedDuration.apply(duration));
     }
 
-    switch (interval) {
-      case MONTHS:
-        return succeeded(from.plusMonths(duration));
-      case WEEKS:
-        return succeeded(from.plusWeeks(duration));
-      case DAYS:
-        return succeeded(from.plusDays(duration));
-      case HOURS:
-        return succeeded(from.plusHours(duration));
-      case MINUTES:
-        return succeeded(from.plusMinutes(duration));
-      default:
-        return failedValidation(onUnrecognisedInterval.apply(interval));
-    }
+    return switch (interval) {
+      case MONTHS -> succeeded(from.plusMonths(duration));
+      case WEEKS -> succeeded(from.plusWeeks(duration));
+      case DAYS -> succeeded(from.plusDays(duration));
+      case HOURS -> succeeded(from.plusHours(duration));
+      case MINUTES -> succeeded(from.plusMinutes(duration));
+      default -> failedValidation(onUnrecognisedInterval.apply(interval));
+    };
   }
 
   public JsonObject asJson() {
@@ -210,20 +204,14 @@ public class Period {
       return 0;
     }
 
-    switch (interval) {
-    case MONTHS:
-      return duration * MINUTES_PER_MONTH;
-    case WEEKS:
-      return duration * MINUTES_PER_WEEK;
-    case DAYS:
-      return duration * MINUTES_PER_DAY;
-    case HOURS:
-      return duration * MINUTES_PER_HOUR;
-    case MINUTES:
-      return duration;
-    default:
-      return 0;
-    }
+    return switch (interval) {
+      case MONTHS -> duration * MINUTES_PER_MONTH;
+      case WEEKS -> duration * MINUTES_PER_WEEK;
+      case DAYS -> duration * MINUTES_PER_DAY;
+      case HOURS -> duration * MINUTES_PER_HOUR;
+      case MINUTES -> duration;
+      default -> 0;
+    };
   }
 
   public boolean hasPassedSinceDateTillNow(ZonedDateTime startDate) {
@@ -281,19 +269,13 @@ public class Period {
    * @return A new copy of date with the Period from this class added.
    */
   public ZonedDateTime plusDate(ZonedDateTime date) {
-    switch (interval) {
-      case MONTHS:
-        return date.plusMonths(duration);
-      case WEEKS:
-        return date.plusWeeks(duration);
-      case DAYS:
-        return date.plusDays(duration);
-      case HOURS:
-        return date.plusHours(duration);
-      case MINUTES:
-      default:
-        return date.plusMinutes(duration);
-    }
+    return switch (interval) {
+      case MONTHS -> date.plusMonths(duration);
+      case WEEKS -> date.plusWeeks(duration);
+      case DAYS -> date.plusDays(duration);
+      case HOURS -> date.plusHours(duration);
+      default -> date.plusMinutes(duration);
+    };
   }
 
   /**
@@ -320,19 +302,13 @@ public class Period {
    * @return A new copy of date with the Period from this class subtracted.
    */
   public ZonedDateTime minusDate(ZonedDateTime date) {
-    switch (interval) {
-      case MONTHS:
-        return date.minusMonths(duration);
-      case WEEKS:
-        return date.minusWeeks(duration);
-      case DAYS:
-        return date.minusDays(duration);
-      case HOURS:
-        return date.minusHours(duration);
-      case MINUTES:
-      default:
-        return date.minusMinutes(duration);
-    }
+    return switch (interval) {
+      case MONTHS -> date.minusMonths(duration);
+      case WEEKS -> date.minusWeeks(duration);
+      case DAYS -> date.minusDays(duration);
+      case HOURS -> date.minusHours(duration);
+      default -> date.minusMinutes(duration);
+    };
   }
 
   public boolean isShorterThanOneDay() {
@@ -343,7 +319,6 @@ public class Period {
     return switch (interval) {
       case MINUTES -> duration < MINUTES_PER_DAY;
       case HOURS -> duration < HOURS_PER_DAY;
-      case DAYS, WEEKS, MONTHS -> false;
       default -> false;
     };
   }
