@@ -269,13 +269,19 @@ public class Period {
    * @return A new copy of date with the Period from this class added.
    */
   public ZonedDateTime plusDate(ZonedDateTime date) {
-    return switch (interval) {
-      case MONTHS -> date.plusMonths(duration);
-      case WEEKS -> date.plusWeeks(duration);
-      case DAYS -> date.plusDays(duration);
-      case HOURS -> date.plusHours(duration);
-      default -> date.plusMinutes(duration);
-    };
+    switch (interval) {
+      case MONTHS:
+        return date.plusMonths(duration);
+      case WEEKS:
+        return date.plusWeeks(duration);
+      case DAYS:
+        return date.plusDays(duration);
+      case HOURS:
+        return date.plusHours(duration);
+      case MINUTES:
+      default:
+        return date.plusMinutes(duration);
+    }
   }
 
   /**
@@ -302,13 +308,19 @@ public class Period {
    * @return A new copy of date with the Period from this class subtracted.
    */
   public ZonedDateTime minusDate(ZonedDateTime date) {
-    return switch (interval) {
-      case MONTHS -> date.minusMonths(duration);
-      case WEEKS -> date.minusWeeks(duration);
-      case DAYS -> date.minusDays(duration);
-      case HOURS -> date.minusHours(duration);
-      default -> date.minusMinutes(duration);
-    };
+    switch (interval) {
+      case MONTHS:
+        return date.minusMonths(duration);
+      case WEEKS:
+        return date.minusWeeks(duration);
+      case DAYS:
+        return date.minusDays(duration);
+      case HOURS:
+        return date.minusHours(duration);
+      case MINUTES:
+      default:
+        return date.minusMinutes(duration);
+    }
   }
 
   public boolean isShorterThanOneDay() {
