@@ -16,6 +16,7 @@
 * Evaluate loan eligibility before bulk auto-renewal ([CIRC-2584](https://folio-org.atlassian.net/browse/CIRC-2584))
 * Schedule automatic bulk renewal every five minutes within a tenant-local window, with persisted job lifecycle, statistics, and graceful stopping; requires `bulk-renewal-job-storage` 1.0 ([CIRC-2682](https://folio-org.atlassian.net/browse/CIRC-2682))
 * Use the batch automated patron blocks API during bulk auto-renewal ([CIRC-2683](https://folio-org.atlassian.net/browse/CIRC-2683))
+* Exclude short-term loans from automatic bulk renewal ([CIRC-2720](https://folio-org.atlassian.net/browse/CIRC-2720))
 
 ## 24.5.0 2026-04-14
 * Allow HTTP Connection Pool to be Configurable ([CIRC-2279](https://folio-org.atlassian.net/browse/CIRC-2279))

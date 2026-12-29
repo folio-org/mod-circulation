@@ -180,20 +180,14 @@ public class Period {
       return failedValidation(onUnrecognisedDuration.apply(duration));
     }
 
-    switch (interval) {
-      case MONTHS:
-        return succeeded(from.plusMonths(duration));
-      case WEEKS:
-        return succeeded(from.plusWeeks(duration));
-      case DAYS:
-        return succeeded(from.plusDays(duration));
-      case HOURS:
-        return succeeded(from.plusHours(duration));
-      case MINUTES:
-        return succeeded(from.plusMinutes(duration));
-      default:
-        return failedValidation(onUnrecognisedInterval.apply(interval));
-    }
+    return switch (interval) {
+      case MONTHS -> succeeded(from.plusMonths(duration));
+      case WEEKS -> succeeded(from.plusWeeks(duration));
+      case DAYS -> succeeded(from.plusDays(duration));
+      case HOURS -> succeeded(from.plusHours(duration));
+      case MINUTES -> succeeded(from.plusMinutes(duration));
+      default -> failedValidation(onUnrecognisedInterval.apply(interval));
+    };
   }
 
   public JsonObject asJson() {
@@ -210,20 +204,14 @@ public class Period {
       return 0;
     }
 
-    switch (interval) {
-    case MONTHS:
-      return duration * MINUTES_PER_MONTH;
-    case WEEKS:
-      return duration * MINUTES_PER_WEEK;
-    case DAYS:
-      return duration * MINUTES_PER_DAY;
-    case HOURS:
-      return duration * MINUTES_PER_HOUR;
-    case MINUTES:
-      return duration;
-    default:
-      return 0;
-    }
+    return switch (interval) {
+      case MONTHS -> duration * MINUTES_PER_MONTH;
+      case WEEKS -> duration * MINUTES_PER_WEEK;
+      case DAYS -> duration * MINUTES_PER_DAY;
+      case HOURS -> duration * MINUTES_PER_HOUR;
+      case MINUTES -> duration;
+      default -> 0;
+    };
   }
 
   public boolean hasPassedSinceDateTillNow(ZonedDateTime startDate) {
@@ -333,6 +321,18 @@ public class Period {
       default:
         return date.minusMinutes(duration);
     }
+  }
+
+  public boolean isShorterThanOneDay() {
+    if (duration == null || duration <= 0 || interval == null) {
+      return false;
+    }
+
+    return switch (interval) {
+      case MINUTES -> duration < MINUTES_PER_DAY;
+      case HOURS -> duration < HOURS_PER_DAY;
+      default -> false;
+    };
   }
 
   @Override

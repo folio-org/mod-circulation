@@ -68,6 +68,42 @@ class LoanPolicyTest {
   }
 
   @Test
+  void shouldNotTreatPolicyWithoutLoanPeriodAsShortTerm() {
+    var rollingWithoutPeriod = new LoanPolicyBuilder().rolling(null).asDomainObject();
+    var policyWithNoLoansPolicy = LoanPolicy.from(new JsonObject());
+
+    assertFalse(rollingWithoutPeriod.hasLoanPeriodShorterThanOneDay());
+    assertFalse(policyWithNoLoansPolicy.hasLoanPeriodShorterThanOneDay());
+  }
+
+  @Test
+  void shouldNotTreatFixedPolicyAsShortTerm() {
+    var fixedPolicy = new LoanPolicyBuilder()
+      .fixed(UUID.randomUUID())
+      .asDomainObject();
+
+    assertFalse(fixedPolicy.hasLoanPeriodShorterThanOneDay());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "Hours, 23, true",
+    "Minutes, 1439, true",
+    "Hours, 24, false",
+    "Minutes, 1440, false",
+    "Days, 1, false",
+    "Weeks, 1, false",
+    "Months, 1, false"
+  })
+  void detectsLoanPeriodShorterThanOneDay(String interval, int duration, boolean expected) {
+    var policy = new LoanPolicyBuilder()
+      .rolling(Period.from(duration, interval))
+      .asDomainObject();
+
+    assertEquals(expected, policy.hasLoanPeriodShorterThanOneDay());
+  }
+
+  @Test
   void testToString() {
     var loanPolicyId = UUID.randomUUID();
     var loanPolicyName = "Test Loan Policy";
